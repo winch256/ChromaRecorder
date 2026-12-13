@@ -1,0 +1,532 @@
+# 4K60 Recording Performance Plan (Tier 1 + Tier 2)
+
+Status: proposal, not yet implemented. Written 2026-12-13 from the
+1080p-vs-4K DEGAUSS log investigation (Geode logs
+`Geode 2026-12-13 12.31.37.log` = 1080p, `Geode 2026-12-13 12.33.34.log` = 4K).
+
+This document is written so a reader with no prior context can implement,
+test, and validate both tiers. Read sections 1–3 first; each tier then has
+ordered steps, exact files/functions to touch, and acceptance gates.
+
+---
+
+## 1. Goal and quality constraint
+
+**Goal:** sustain real-time 60 fps capture at 4K (3840×2160) *and* 1080p on
+the test machine (AMD Radeon RX 7700 XT, Mesa/RADV via Wine), so a 4K
+recording contains ~60 unique frames per second instead of ~1.5.
+
+**Quality constraint (hard):** the encoded output must not change for the
+sake of speed. Concretely, for a given recording:
+
+- same capture resolution (the game's framebuffer size),
+- same encoder settings (AV1 VAAPI, CQP from `-global_quality`, same
+  `async_depth`, `b_depth`, GOP, tiles),
+- same pixels/colors fed to the encoder (same RGB→YUV conversion
+  semantics as today).
+
+Only *where* copies and the existing conversion happen may move. Anything
+that changes resolution, quantizer, codec, or color conversion is out of
+scope (see "Rejected alternatives" in section 3).
+
+**Non-goals:** Tier 3 ideas (in-process `libavcodec` helper, shared-memory
+ring mod↔helper, DMA-BUF zero-copy) are deliberately not planned here;
+they are only needed if Tiers 1+2 fall short. Audio pacing is not touched:
+audio remains the clock on its own socket (see `docs/DESIGN.md`).
+
+## 2. Current pipeline and the evidence
+
+### 2.1 Data flow today
+
+```
+GD main thread (mod, under Wine)
+  GJBaseGameLayer::visit hook -> Recorder::captureFrame()
+    -> render scene into offscreen FBO (RenderTexture::renderAndIssuePbo)
+    -> async PBO readback (ring of 3, fences)
+    -> copy PBO into FrameQueue slot            (queueDepth=3 slots)
+    -> AsyncIpc::sendFrame() over TCP loopback  (worker thread)
+helper (native Linux, helper/src/main.cpp)
+  -> readExact() 33.2 MB frame from socket      (single thread)
+  -> writeAll() to ffmpeg stdin pipe
+ffmpeg subprocess (av1_vaapi)
+  rawvideo RGBA -> format=nv12 (CPU swscale) -> hwupload -> AV1 encode -> MP4 in /dev/shm
+helper then muxes video + FLAC audio, copies result to storage
+```
+
+Relevant code: `mod/src/recorder.cpp` (`Recorder::captureFrame`,
+`FrameQueue`, `RenderTexture`, `runVideoWorkerAsync`),
+`mod/src/ipc.cpp` (`AsyncIpc::sendFrame`/`sendPayload`),
+`helper/src/main.cpp` (`startEncoder`, the receive loop at the end of
+`runSession`).
+
+### 2.2 What the two DEGAUSS logs show
+
+Both recordings: DEGAUSS, 2923 frames sent, 48.7 s, AV1 CQP 20,
+`async_depth 4`, `b_depth 1`, GOP 120, queue depth 3, PBO on, debug timing on.
+
+| Metric (from end-of-recording log lines) | 1080p | 4K |
+|---|---:|---:|
+| Real frames captured | 2922 | **72** |
+| Duplicated frames | 1 | 3180 |
+| PBO ready / copies | 2920 / 2922 | 2506 / **131** |
+| PBO "no free buffer" | 0 | 799 |
+| `video send` p50/p95 | 1.41 / 2.30 ms | **20.48 / 28.67 ms** |
+| `pbo copy` p50/p95 | 0.70 / 0.83 ms | 2.30 / 4.61 ms |
+| `render` p50/p95 | 0.21 / 0.64 ms | 0.42 / 1.15 ms |
+| Output bitrate / size | 36.5 Mbps / 230 MB | **5.19 Mbps / 40 MB** |
+| Distinct frames in file (`mpdecimate`) | ~2906 | **~70** |
+
+(The 4K log's "Discarded attempt; continuing in …_2.mp4" is the normal
+death/respawn auto-discard restarting the take, not a failure; the file
+finalized `ok=true`. The duplicate counter spans both attempts because
+only `captured` is reset by `discardFrames()`.)
+
+### 2.3 Root causes, ranked
+
+1. **Helper serialization.** The helper's receive loop is one thread:
+   read a full frame from the socket, *then* write it to ffmpeg's pipe.
+   While it writes (~13 ms/frame at 4K), the socket buffer drains and the
+   mod's send blocks; while it reads (~8 ms/frame), ffmpeg starves at the
+   end of its pipe buffer. Cycle time ≈ read + write instead of
+   max(read, write). Benchmarks (section 3): helper→real ffmpeg = 41 fps;
+   the same ffmpeg fed directly by a pipe = 73–74 fps.
+2. **Duplicate-marker FIFO starvation (mod side).** `FrameQueue::reserve()`
+   and `publishDuplicate()` enqueue one duplicate *message* per game tick
+   into the same FIFO as real frames. The worker must send those 33 MB
+   duplicates (identical pixels, resent from the retained last frame)
+   before it reaches real frames queued behind them. Meanwhile all 3 ring
+   slots stay occupied by unsent real frames, so `captureFrame()` drops
+   freshly-ready PBOs (`2506 ready → 131 copies`). This converts a modest
+   throughput shortfall (~50 fps worker) into near-total starvation
+   (~1.5 unique fps).
+3. **Small pipe.** ffmpeg's stdin pipe defaults to 64 KiB; a 33 MB frame
+   is ~500 reader/writer wakeups. Measured +40% pipe throughput at the
+   1 MiB maximum.
+4. **Byte volume.** Every stage moves 4 bytes/pixel (RGBA) end-to-end:
+   PBO copy, queue slot, socket send/recv, helper buffer, pipe write/read,
+   hwupload. 60 fps × 33.2 MB ≈ 2 GB/s per hop. This is why 4K degrades
+   superlinearly vs 1080p (`video send` 1.41 → 20.48 ms ≈ 14.6× for 4×
+   pixels: it is backpressure, not raw bandwidth).
+
+## 3. Benchmarks (RX 7700 XT, this machine) and rejected alternatives
+
+All numbers below are frames/sec for 3840×2160@60, CQP 20,
+`async_depth 4`, `b_depth 1`, GOP 120, unless noted. Reproduce with
+`ffmpeg`/`ffprobe` on the host; use a *prebuilt-frame* sender for helper
+tests (note the caveat in 3.2).
+
+| Experiment | Result | Reading |
+|---|---:|---|
+| Helper receive loop → sink (`cat`) ffmpeg | 128 fps | Socket + helper memory path alone is fine |
+| Helper receive loop → real ffmpeg | **41 fps** | Serialization + pipe is the wall |
+| ffmpeg fed by pipe directly (`head /dev/zero`, RGBA) | 74 fps | Tier 1 target ceiling |
+| ffmpeg via `testsrc2` pipe, RGBA→NV12 CPU | 73 fps | Content-independent-ish |
+| Same with `hwupload,scale_vaapi=format=nv12` | 92 fps | Faster, but see rejection below |
+| Same pipe shape, **NV12 input** (no conversion) | **186–210 fps** | Tier 2 headroom proof |
+| Direct lavfi encode, RGBA→NV12 CPU (no pipe) | 140 fps | Conversion alone is cheap in-process |
+| Pipe size 64 KiB → 1 MiB (discard sink) | 108 → 153 fps | Tier 1 step is worthwhile |
+
+### 3.1 Rejected alternatives (measured — do not retry)
+
+- **`hwupload,scale_vaapi=format=nv12` in ffmpeg.** Faster (41→48 fps via
+  helper), but on this Mesa/ffmpeg the VAAPI scaler **rejects BT.601**
+  (`Invalid colour_matrix`) and its default conversion differs from the
+  current swscale conversion by ~26 dB PSNR on a real GD frame — a visible
+  hue shift. Today's conversion (verified by experiment) is swscale
+  default = **BT.601 limited range**, output tagged `color_range=tv`,
+  matrix unspecified. Changing the matrix changes colors; rejected.
+- **Tiles (`-tiles 2x2`/`4x2`) and `async_depth` 16.** Zero measured
+  effect (~3.3 s per 600 lavfi frames either way).
+- **`b_depth 0`.** Invalid for `av1_vaapi` (range starts at 1); ffmpeg
+  exits with an error.
+- **Downscale capture, raise CQP, or switch codec.** Violates section 1.
+
+### 3.2 Benchmarking caveats
+
+- `scripts/helper-selftest.py` generates each frame in Python (row fill +
+  `bytes(frame)` copy + header concatenation). At 4K it tops out ~38 fps
+  *even into a `cat` sink*, so it cannot measure pipeline throughput.
+  For throughput work, send one prebuilt frame repeatedly with separate
+  header/payload `sendall` calls (mirroring the mod's `AsyncIpc`), e.g.
+  the throwaway sender used for the table above.
+- Synthetic zero/`testsrc2` content is not DEGAUSS; treat fps ceilings as
+  upper bounds and always confirm with the manual DEGAUSS protocol in
+  `docs/TESTING.md` (enable **Log Timing Stats**, record, compare the
+  end-of-recording timing lines).
+
+---
+
+## 4. Tier 1 — pipeline the existing RGBA path
+
+No pixel-format, protocol, or encoder changes. Ships as helper + mod
+changes that are independently revertible.
+
+### Step 1.0 — Baseline first (do not skip)
+
+1. Build current code (`./container/build-all.sh`, see `README.md`).
+2. Run `./scripts/run-helper-tests.sh` and record the pass set.
+3. Manual baseline: 4K60 DEGAUSS recording with timing on; save the
+   `Timing ms:`, `PBO readback:`, and `Frame handoff:` log lines plus
+   `ffprobe` bitrate. Expected to reproduce section 2.2's right column.
+4. Throughput baseline with a prebuilt-frame sender against the real
+   helper: expect ~41 fps receive (helper logs `timing: … receive=`).
+
+### Step 1.1 — Helper: overlap socket reads with pipe writes
+
+File: `helper/src/main.cpp`. Today the tail of `runSession` does, in one
+thread: `readExact(header)` → `readExact(frame)` → optional flip →
+`writeAll(ffmpeg pipe)` (frame buffer allocated once at `expected` bytes).
+
+Design:
+
+- Introduce a bounded single-producer/single-consumer ring of **3 frame
+  buffers** (preallocated `std::vector<uint8_t>`, 33.2 MB each at 4K),
+  plus an in-band tagged item type so control messages keep their order
+  relative to frames:
+  `Frame{buffer}`, `Reset{generation}`, `Final{request}`, `Abort`.
+- **Reader thread** owns the video client socket: parses headers exactly
+  as today, fills ring buffers for video frames, and posts control items
+  for reset/final/abort instead of handling them inline. It updates the
+  existing watchdog activity atomics (`session.touch()`).
+- **Writer (session) thread** owns the encoder lifecycle as today
+  (`startEncoder`/`stopEncoder`, RAM attempt files): pops items in order,
+  writes frame buffers to the pipe (flip here if `FlipVertical`), and
+  handles reset/final/abort with today's semantics — including sending
+  the discard `Ack` **only after** the encoder restart, mirroring the
+  current code, because the mod waits for that Ack before sending more
+  frames (`AsyncIpc::discardAttempt`).
+- Backpressure: reader blocks when the ring is full (this is what lets
+  the socket buffers stay small and the mod's send unblock promptly when
+  the writer frees a slot). No unbounded queue anywhere.
+- Error propagation: a reader failure posts a terminal `StreamError`
+  item carrying the same reason strings used today; a writer failure
+  (pipe closed) must unblock the reader (close/shutdown the client
+  socket; reader treats it as stream end). Join both threads on every
+  exit path — use the existing `Session` cleanup discipline (see the
+  destructor/`failAfterAck` paths) and make sure `stopEncoder` can kill
+  a wedged ffmpeg while the reader is blocked in `readExact`
+  (`SO_RCVTIMEO` from `setReceiveTimeout` already bounds this).
+- Keep `firstFrameMs`/`receiveStart` timing semantics identical so the
+  `timing:` log line stays comparable.
+
+Implementation order inside the step: (a) ring + threads with control
+items stubbed to today's handling, (b) flip move, (c) error/shutdown
+paths, (d) watchdog. Compile with `./container/build-helper.sh`.
+
+### Step 1.2 — Helper: enlarge the ffmpeg pipe (best effort)
+
+In `startEncoder` (`helper/src/main.cpp`), after `pipe(pipeFd)` on the
+parent side call:
+
+```cpp
+fcntl(pipeFd[1], F_SETPIPE_SZ, 1048576);  // ignore failure (EPERM/ENOSPC cap)
+```
+
+Include `<fcntl.h>` if not already present. This is a pure optimization:
+log at debug level on success/failure, never fail the session over it.
+Also consider `SO_RCVBUF` on the accepted video client socket (native
+`setsockopt`, cap by `net.core.rmem_max`, currently 4 MiB here) — cheap,
+optional, same best-effort treatment. (The mod side would need a raw
+handle through `arc::TcpStream::inner()`/qsox for `SO_SNDBUF`; treat as
+optional follow-up, not a Tier 1 blocker — loopback autotuning already
+buffers megabytes.)
+
+### Step 1.3 — Mod: stop duplicate markers starving real frames
+
+Files: `mod/src/recorder.hpp` (`FrameQueue`), `mod/src/recorder.cpp`
+(`FrameQueue::*`, `Recorder::runVideoWorkerAsync`, `captureFrame`).
+
+Current behavior to change: `reserve()` on a full queue and
+`publishDuplicate()` push a `kDuplicate` message into the ready FIFO;
+the worker (`runVideoWorkerAsync`) pops FIFO and resends the retained
+last frame for each.
+
+New behavior:
+
+- Replace queued duplicate *messages* with a **pending-duplicate
+  counter** guarded by the existing queue mutex, e.g.
+  `uint64_t m_pendingDuplicates = 0;`.
+- `reserve()` when full: increment the counter, `notifyWaiters()`, return
+  `kDuplicate` (caller-visible contract unchanged).
+- `publishDuplicate()`: increment the counter instead of enqueueing.
+- Worker loop priority, evaluated under the lock each iteration:
+  1. discard handling (unchanged),
+  2. a real frame if `m_ready` is non-empty,
+  3. else one pending duplicate if counter > 0 (decrement, send retained
+     last frame with the next index — same wire behavior as today),
+  4. else(stop) / wait on `m_notify` (unchanged).
+- `stop()`: worker must drain ready frames **and** the pending counter
+  before exiting, so the final frame count sent over the wire matches
+  the count announced in FINAL (helper validates it,
+  `docs/PROTOCOL.md`).
+- `requestDiscard()`: reset counter to 0 together with the existing
+  `clearLocked()`/`m_hasLastFrame=false` reset; generation handling
+  unchanged (a duplicate is only ever sent when a last frame exists for
+  the current generation — keep today's
+  `message.duplicate && !queue.hasLastFrame()` guard equivalent).
+- Keep the `duplicated` stat incrementing where it does today (producer
+  side) so log lines stay comparable.
+
+Also in `captureFrame`'s PBO branch: when a PBO is ready but `reserve()`
+returns `kDuplicate`, the ready frame is dropped and counted as
+duplicated. With coalescing that drops less often (worker cycles fast on
+cheap counter duplicates), but the fundamental "all slots busy" case
+remains — that is expected; Step 1.4 covers absorbing it.
+
+*Optional, only if Step 1.5 acceptance still fails:* drop-oldest slot
+recycling in `reserve()` — when full, evict the oldest *queued* (not yet
+sent) real frame back to the free list and hand its slot to the new
+capture, counting it in `dropped`. The helper only sees sent indices, so
+an unsent eviction is protocol-safe; but it changes the meaning of the
+`dropped 0` invariant the test docs assert, so treat as a separate
+decision with doc updates (`docs/TESTING.md`, `docs/PLAYTEST.md`).
+
+### Step 1.4 — Depth knobs (measure, don't guess)
+
+- `FrameQueue` depth comes from the `frame-queue-depth` setting
+  (default 3, max 8; `mod/mod.json`, clamped in `buildRecorderSettings`).
+  At 4K RGBA each slot is 33.2 MB of host RAM (266 MB at depth 8) — fine,
+  but raise the *default* only if DEGAUSS 4K logs show queue-full drops
+  dominating after Steps 1.1–1.3. Note the setting text says "when full,
+  the recorder sends duplicate frames" — still true after Step 1.3.
+- PBO ring size is `RenderTexture::kPboCount = 3` (`recorder.cpp`) ×
+  33.2 MB VRAM at 4K. Try 4–5 only with evidence of `pboNoFree`
+  (`no free buffer`) dominating after the other steps; each extra PBO is
+  one more frame of GPU→CPU latency hiding.
+
+### Step 1.5 — Tier 1 acceptance gates
+
+1. `./scripts/run-helper-tests.sh` fully passing (includes reset,
+   abort, drop-without-final, hung-client, count-mismatch cases — these
+   exercise the new threading shutdown paths).
+2. Prebuilt-frame sender vs real helper at 4K: receive rate ≥ ~65 fps
+   (ceiling is the 73 fps direct pipe; leave margin for content).
+3. Manual DEGAUSS 4K60 with timing on:
+   - `captured` ≈ sent frames (≥95%), `duplicated` small (<5%),
+     `dropped 0`;
+   - `video send` p50 back to single-digit ms;
+   - `ffprobe` bitrate in the tens of Mbps (compare 1080p's 36.5 Mbps),
+     `mpdecimate` distinct frames ≈ captured count.
+4. Regression: DEGAUSS 1080p60 unchanged quality/timings; one
+   death-discard recording (attempt reset mid-take produces a valid
+   `_2.mp4`); one manual cancel and one quit-to-menu (abort path).
+5. Update `docs/ARCHITECTURE.md` (helper threading, queue semantics) and
+   `docs/TESTING.md` if any asserted invariant changed.
+
+Expected outcome: unique-frame rate ≈ helper throughput. If that lands
+at 50–60 fps with duplicates still >10%, proceed to Tier 2 for headroom
+rather than tuning further.
+
+---
+
+## 5. Tier 2 — GPU RGBA→NV12 conversion in the mod, NV12 transport
+
+Tier 2 is independent of Tier 1 (it can land first), but doing Tier 1
+first isolates measurements. With Tier 2, frames on the wire shrink
+33.2 MB → 12.4 MB at 4K (2 GB/s → 0.74 GB/s per hop), which alone moves
+the pipe ceiling to ~200 fps; helper pipelining (Tier 1.1) then becomes
+optional polish.
+
+### Step 2.1 — Protocol: add an NV12 pixel-format flag
+
+Files: `shared/protocol.hpp`, `helper/src/main.cpp` (validation),
+`scripts/helper-selftest.py`, `docs/PROTOCOL.md`.
+
+- Add `Nv12 = 1u << 1` to `FrameFlags` (bit 0 is `FlipVertical`).
+  Semantics: handshake `flags & Nv12` ⇒ every video payload is
+  `width*height*3/2` bytes, NV12 planes, row order as produced by the
+  mod's GPU conversion (must match today's RGBA readback row order —
+  see Step 2.3 orientation check). `FlipVertical` combined with `Nv12`
+  is unsupported: helper rejects the handshake if both are set (the mod
+  never sets `FlipVertical` today; `settings.flags` is `None` in
+  `buildRecorderSettings`).
+- Bump `kVersion` 9 → 10 so a mismatched old helper rejects cleanly
+  instead of misreading frame sizes. Update the helper's expected-size
+  computation: `expected = nv12 ? w*h*3/2 : w*h*4` (helper currently
+  hardcodes `* 4u`), and its handshake validation of flag bits.
+- Update `scripts/helper-selftest.py`: add `--pixel-format {rgba,nv12}`
+  (frame size + handshake flag byte; it already packs flags as 0), so
+  the helper test matrix covers both. `scripts/run-helper-tests.sh`
+  gains at least one NV12 case at 1080p and one at 4K.
+- Note the mod and helper ship together (helper is a bundled resource in
+  the `.geode`, see `scripts/install.sh`), so a version bump has no
+  mixed-pairing window in normal installs.
+
+### Step 2.2 — Mod setting and plumbing
+
+Files: `mod/mod.json`, `mod/src/main.cpp` (`buildRecorderSettings`),
+`mod/src/recorder.hpp` (`RecorderSettings`).
+
+- Add a bool setting, e.g. `nv12-readback` ("NV12 GPU Readback"),
+  **default on**, described as converting to NV12 on the GPU before
+  transfer (fallback: disable if colors corrupt on a driver). This gives
+  users/developers an A/B switch and a rollback that doesn't need a
+  rebuild. Wire it like `use-pbo` (`boolSetting`) into
+  `RecorderSettings` (add `bool useNv12 = true;`).
+- In `buildRecorderSettings`, set `settings.flags |= Nv12` when the
+  setting is on. Frame size derivation must follow the flag everywhere:
+  `Recorder::start` computes `frameSize = width*height*4` for
+  `queue.reset(...)` — parameterize by pixel format and pass the same
+  format into `RenderTexture` (Step 2.3).
+- `FrameQueue`, IPC worker, and statistics are format-agnostic (opaque
+  byte slots) — no changes expected there beyond the size. This is the
+  main reason Tier 2 is contained.
+
+### Step 2.3 — Mod: GPU conversion pass in `RenderTexture`
+
+File: `mod/src/recorder.cpp`, class `Recorder::RenderTexture`
+(currently: scene FBO texture RGBA8 + PBO ring; `capture()` sync path and
+`renderAndIssuePbo()`/`pollPbo()`/`copyPbo()` async path).
+
+Design (fallback-safe: any failure → RGBA path as today, with a warning
+log like the existing PBO-setup-failure warning):
+
+1. **Targets.** Keep the existing scene FBO/texture. Add:
+   - Y texture: `width×height`, single-channel (`GL_R8` if the context
+     supports it — Mesa GD context is GL 4.6 compatibility, so yes;
+     otherwise `GL_RED`/`GL_LUMINANCE` fallback decision during
+     implementation), with its own FBO.
+   - UV texture: `width/2×height/2`, two-channel (`GL_RG8`), own FBO.
+     Width/height are already forced even (`evenDimension` in
+     `buildRecorderSettings`), which NV12 requires.
+2. **Conversion shaders.** Compile two tiny programs at `begin()` time
+   (keep GLSL `#version 120` compatible with cocos2d's shader style;
+   GD-under-Wine exposes 4.6 compat). Each draws one fullscreen triangle
+   sampling the scene texture:
+   - Y pass (full res): BT.601 limited-range luma per texel:
+     `Y = 16/255 + 0.25679·R + 0.50413·G + 0.09790·B` (inputs normalized
+     0..1; coefficients are the standard 65.481/128.553/24.966 scaled).
+   - UV pass (half res): average the 2×2 block of source texels first,
+     then BT.601 limited chroma:
+     `Cb = 128/255 − 0.14822·R − 0.29099·G + 0.43921·B`,
+     `Cr = 128/255 + 0.43921·R − 0.36779·G − 0.07137·B`.
+   Store Cb in G, Cr in B. This matches what swscale produces for the
+   current pipeline (BT.601 limited, verified in section 3) to within
+   rounding/averaging differences of a few LSB — far below CQP-20
+   quantization noise; Step 2.5 verifies empirically.
+3. **Orientation (critical check).** Today's RGBA path reads the scene
+   FBO with `glReadPixels` (bottom-up) and ffmpeg treats the buffer
+   top-down with no flip — the composition is self-consistent. The
+   conversion pass renders a quad *into* new FBOs, so texture-coordinate
+   choices can silently mirror the image. During implementation, verify
+   with an asymmetric test (e.g. record the level-info screen text or a
+   gradient test level): NV12 output must be pixel-identical in layout
+   to the RGBA path. Fix by flipping quad UVs or `texture()` v once,
+   based on that test — do not guess.
+4. **Readback.** Extend the PBO ring to NV12 slots: per slot, one Y PBO
+   (`w*h` bytes) and one UV PBO (`w*h/2` bytes) sharing the slot's fence
+   (issue both `glReadPixels` into their PBOs after the two conversion
+   passes, one fence after the second). `pollPbo` is unchanged in
+   spirit. `copyPbo` copies Y into `buffer[0..w*h)` and UV into
+   `buffer[w*h..w*h*3/2)` via two `glGetBufferSubData` calls (timed
+   together into `pboCopy`). Synchronous fallback path (`capture()`):
+   same two passes + two `glReadPixels` into the queue slot directly.
+   Frame size used by `captureFrame`/`RenderTexture::frameBytes()` must
+   come from the format, not hardcode `*4`.
+5. **Failure handling.** Shader compile/link errors, incomplete FBOs, or
+   PBO setup failure ⇒ log once (`geode::log::warn`, mirroring the PBO
+   warning), set a flag, and run the existing RGBA paths for that
+   session (handshake flag must then be RGBA — so decide the format
+   *before* the handshake: attempt NV12 setup in `Recorder::start`
+   where `RenderTexture::begin` already runs pre-handshake, and clear
+   the flag/settings if setup failed).
+
+### Step 2.4 — Helper: accept NV12, drop the CPU conversion
+
+File: `helper/src/main.cpp` (`startEncoder`, receive loop).
+
+- `expected` frame size from the handshake flag (Step 2.1).
+- ffmpeg args: `-pixel_format nv12` instead of `rgba`; filter stays
+  `format=nv12,hwupload` (now a pure upload, no swscale conversion).
+  The `FlipVertical` filter branch (`vflip,format=nv12,hwupload`) is
+  unreachable for NV12 since the combination is rejected at handshake.
+- Include pixel format in the existing "streaming …" info log line so
+  field logs show which path produced a file.
+- Selftest + run-helper-tests NV12 cases from Step 2.1 must pass,
+  including discard-restart in NV12 mode (encoder restart reuses the
+  same args; the restart path calls `startEncoder` again).
+
+### Step 2.5 — Quality equivalence verification (gate before default-on)
+
+1. **Plane-level check (best).** During development, add a temporary
+   debug dump (setting/env-gated, removed or left harmless before ship):
+   write the first captured NV12 frame raw next to the output. Compare
+   against swscale's conversion of the same RGBA frame:
+   `ffmpeg -i frame.png -vf format=nv12 -f rawvideo ref.nv12` vs the
+   dump, scored with the `psnr` filter. Target: >50 dB average (rounding
+   differences only). Investigate anything below ~45 dB as a bug
+   (matrix, range, averaging, or orientation).
+2. **End-to-end check.** Record DEGAUSS at 1080p with the setting off,
+   then on (same level run; frames won't align perfectly between runs,
+   so compare *statistics*, not pixels): file size/bitrate within ~2%,
+   no visible hue shift when scrubbing both files, `color_range=tv`
+   unchanged in `ffprobe`.
+3. Only then keep the default-on; the setting remains as the escape
+   hatch.
+
+### Step 2.6 — Tier 2 acceptance gates
+
+1. `./scripts/run-helper-tests.sh` including new NV12 cases passes;
+   RGBA cases unchanged.
+2. Manual DEGAUSS 4K60, NV12 on: `captured` ≥95% of sent, `duplicated`
+   <1–5%, `video send` p50 single-digit ms (expect ~3–6 ms: 12.4 MB at
+   loopback rates), `pbo copy` p50 <1 ms, bitrate back to tens of Mbps,
+   `mpdecimate` distinct frames ≈ captured.
+3. 1080p60 regression in both modes (setting on/off).
+4. Discard/cancel/abort flows in NV12 mode (reuse the Tier 1 gate list).
+5. Docs: `docs/PROTOCOL.md` (flag + v10), `docs/ARCHITECTURE.md`
+   (conversion location), `docs/TESTING.md` (NV12 A/B procedure),
+   `mod.json` setting description.
+
+Rollback at any point: set `nv12-readback` off (both peers revert to the
+v9-compatible RGBA behavior within the same build), or revert the commit.
+
+---
+
+## 6. Sequencing, dependencies, and open decisions
+
+Recommended order: **Tier 1 Steps 1.0–1.3 → measure → Tier 1.4 only if
+needed → Tier 2 (2.1–2.6)**. Tier 1 tasks are independent of Tier 2
+except that Tier 2 makes Tier 1.1's threading less critical; the
+duplicate coalescing (1.3) remains worthwhile in both worlds as a safety
+net for transient stalls (e.g. keyframe bursts, other machine load).
+
+Open decisions for the implementer (defaults chosen above; revisit only
+with log evidence):
+
+| Decision | Default in this plan | Revisit if |
+|---|---|---|
+| Drop-oldest slot recycling (1.3 optional) | Out | Coalescing still starves |
+| Default queue depth / PBO count (1.4) | 3 / 3 | Queue-full or `pboNoFree` dominates post-1.3 |
+| Mod `SO_SNDBUF` (1.2 optional) | Skip | qsox exposes a clean handle |
+| NV12 setting default (2.2) | On, after 2.5 gate | Plane-level PSNR <45 dB |
+| GLSL version / texture formats (2.3) | `#version 120`, `GL_R8`/`GL_RG8` | Driver through Wine rejects |
+
+## 7. Risks
+
+- **Helper threading deadlocks (1.1).** The highest-risk change. Mitigate
+  with the bounded ring, shutdown-via-socket as the unblock mechanism,
+  and the existing watchdog/hung-client tests running before any manual
+  session.
+- **Silent color/orientation bug (2.3).** Mitigated by the Step 2.3
+  orientation test and the Step 2.5 PSNR gate; keep the A/B setting
+  until both pass.
+- **Protocol pairing (2.1).** Version bump + bundled helper means
+  mod/helper mismatch surfaces as a handshake rejection — annoying but
+  safe; verify `scripts/install.sh` path updates both together.
+- **Memory.** Tier 1 ring (3×33 MB) + queue (3×33 MB) + PBOs (3×33 MB
+  VRAM) at 4K RGBA ≈ 300 MB host / 100 MB VRAM worst case — acceptable
+  on the test machine; Tier 2 cuts all of these by 2.7×.
+
+## 8. Quick reference — files touched
+
+| File | Tier | Change |
+|---|---|---|
+| `helper/src/main.cpp` | 1, 2 | Reader/writer threading; pipe size; NV12 size/args/validation |
+| `mod/src/recorder.hpp` | 1, 2 | `FrameQueue` counter; `RecorderSettings.useNv12` |
+| `mod/src/recorder.cpp` | 1, 2 | Duplicate coalescing; NV12 conversion + readback in `RenderTexture` |
+| `shared/protocol.hpp` | 2 | `FrameFlags::Nv12`, `kVersion` 10 |
+| `mod/src/main.cpp` | 2 | `nv12-readback` setting → handshake flag + frame size |
+| `mod/mod.json` | 2 | New setting definition |
+| `scripts/helper-selftest.py`, `scripts/run-helper-tests.sh` | 1, 2 | NV12 cases; (throughput tests need a prebuilt-frame sender, 3.2) |
+| `docs/PROTOCOL.md`, `docs/ARCHITECTURE.md`, `docs/TESTING.md` | 1, 2 | Keep in sync per gate lists |
