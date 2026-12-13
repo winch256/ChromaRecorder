@@ -134,8 +134,8 @@ VAAPI_PLAYTEST=1 ./container/build-mod.sh
 ### Resolution regression check
 
 * A 1920x1080 game window must log `Recording at game resolution 1920x1080`. Wine sometimes reports an odd framebuffer height; the mod rounds odd dimensions down instead of up to 1082.
-* AMD VAAPI AV1 on this stack codes a requested 1920x1080 frame as 1920x1082. GStreamer/Nautilus report the coded AV1 height, so `1920 x 1082` in GNOME Files is expected and is not changed by MP4 `clap` metadata or by rewriting `render_size` in the AV1 bitstream.
-* The helper probes one decoded frame and writes a `clap` atom with `crop_bottom=2`. FFmpeg/VLC honor that crop, so playback shows `1920x1080` without the two padded black rows. Both expectations should hold at once:
+* AMD VAAPI AV1 on this stack codes a requested 1920x1080 frame as 1920x1082. GStreamer/Nautilus report the coded AV1 height, so `1920 x 1082` in GNOME Files is expected and is not changed by rewriting `render_size` in the AV1 bitstream.
+* FFmpeg/VLC decode and display the full coded frame, including the two padded rows:
 
   ```sh
   ffprobe -v error -select_streams v:0 -show_entries frame=width,height \
@@ -144,7 +144,7 @@ VAAPI_PLAYTEST=1 ./container/build-mod.sh
 
   ffmpeg -v error -i "$OUT" -map 0:v:0 -frames:v 1 \
     -pix_fmt rgba -f rawvideo - 2>/dev/null | wc -c
-  # 8294400
+  # 8309760
   ```
 
 ### Discard/continue check

@@ -194,7 +194,7 @@ The path in `FinalStatus` is authoritative: the helper may have picked a differe
 9. On stop the mod sends `FinishRequest` under `kFinalFrameIndex` on video and
    `Final` with the final sample index on audio. The helper closes ffmpeg stdin,
    waits for it with a bounded timeout, joins the audio reader, validates both
-   counts, probes one decoded frame, normalizes the AV1 crop (`clap`), muxes FLAC
+   counts, muxes FLAC
    by sample timing (no `-shortest`), copies the MP4 to storage, writes status, and
    sends `FinalStatus`. A missing `FINAL`, EOF, timeout, signal, or count mismatch
    is an abort: nothing is published.
@@ -230,6 +230,6 @@ v9 makes the commit rule explicit:
 - A count/version mismatch is an error, never a silent publish. It leaves no MP4,
   status, or log artifact.
 - Post-connection reads use `SO_RCVTIMEO` and a quiet-period watchdog; process
-  waits (`ffmpeg`, `ffprobe`, mux) are bounded and escalate to `SIGKILL`.
+  waits (`ffmpeg`, mux) are bounded and escalate to `SIGKILL`.
 
 See the connection/session flow section above for the implementation plan.

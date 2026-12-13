@@ -8,7 +8,6 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -20,10 +19,8 @@
 #include <mutex>
 #include <string>
 #include <thread>
-#include <sys/mman.h>
 #include <sys/select.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
@@ -820,8 +817,8 @@ bool waitForPid(pid_t child, int timeoutMs, int& status) {
     }
 }
 
-/// Bounded reap. A wedged ffmpeg/ffprobe is killed instead of blocking the
-/// helper forever; the caller treats the forced kill as a failed process.
+/// Bounded reap. A wedged ffmpeg is killed instead of blocking the helper
+/// forever; the caller treats the forced kill as a failed process.
 bool reapWithTimeout(pid_t child, int timeoutMs, int& status, bool& killed) {
     killed = false;
     if (waitForPid(child, timeoutMs, status)) return true;
@@ -919,386 +916,6 @@ int muxAudio(const Options& opt, const Handshake& handshake,
     }
     return WEXITSTATUS(status);
 }
-
-struct Mp4Box {
-    size_t offset = 0;
-    size_t size = 0;
-    size_t header = 8;
-    std::string type;
-};
-
-uint16_t readBe16(const uint8_t* p) {
-    return static_cast<uint16_t>((static_cast<uint16_t>(p[0]) << 8) | p[1]);
-}
-
-uint32_t readBe32(const uint8_t* p) {
-    return (static_cast<uint32_t>(p[0]) << 24) |
-           (static_cast<uint32_t>(p[1]) << 16) |
-           (static_cast<uint32_t>(p[2]) << 8) |
-           static_cast<uint32_t>(p[3]);
-}
-
-uint64_t readBe64(const uint8_t* p) {
-    return (static_cast<uint64_t>(readBe32(p)) << 32) | readBe32(p + 4);
-}
-
-void writeBe32(uint8_t* p, uint32_t value) {
-    p[0] = static_cast<uint8_t>(value >> 24);
-    p[1] = static_cast<uint8_t>(value >> 16);
-    p[2] = static_cast<uint8_t>(value >> 8);
-    p[3] = static_cast<uint8_t>(value);
-}
-
-std::vector<Mp4Box> readBoxes(const uint8_t* data, size_t begin, size_t end,
-                              std::string& error) {
-    std::vector<Mp4Box> boxes;
-    size_t off = begin;
-    while (off + 8 <= end) {
-        const uint32_t rawSize = readBe32(data + off);
-        size_t header = 8;
-        uint64_t boxSize = rawSize;
-        if (rawSize == 1) {
-            if (off + 16 > end) {
-                error = "truncated 64-bit MP4 box header";
-                return {};
-            }
-            boxSize = readBe64(data + off + 8);
-            header = 16;
-        } else if (rawSize == 0) {
-            boxSize = end - off;
-        }
-        if (boxSize < header || boxSize > end - off) {
-            error = "invalid MP4 box size at byte " + std::to_string(off);
-            return {};
-        }
-        const std::string type(reinterpret_cast<const char*>(data + off + 4), 4);
-        boxes.push_back({off, static_cast<size_t>(boxSize), header, type});
-        off += static_cast<size_t>(boxSize);
-    }
-    if (off != end) {
-        error = "trailing bytes in MP4 box list";
-        return {};
-    }
-    return boxes;
-}
-
-const Mp4Box* findBox(const std::vector<Mp4Box>& boxes, const char* type) {
-    for (const auto& box : boxes) {
-        if (box.type == type) return &box;
-    }
-    return nullptr;
-}
-
-/// AMD's VAAPI AV1 encoder can write a 1080p container while the bitstream
-/// itself decodes as 1082p. Probe one decoded frame so the crop is based on
-/// what players actually see, not just the MP4 sample-entry dimensions.
-bool probeDecodedSize(const Options& opt, const std::string& path,
-                      uint32_t& width, uint32_t& height, std::string& error) {
-    const auto slash = opt.ffmpeg.find_last_of('/');
-    const std::string ffprobe = slash == std::string::npos
-        ? "ffprobe"
-        : opt.ffmpeg.substr(0, slash + 1) + "ffprobe";
-
-    int pipeFd[2];
-    if (::pipe(pipeFd) < 0) {
-        error = errorMessage("pipe for ffprobe");
-        return false;
-    }
-    pid_t child = ::fork();
-    if (child < 0) {
-        error = errorMessage("fork for ffprobe");
-        ::close(pipeFd[0]);
-        ::close(pipeFd[1]);
-        return false;
-    }
-    if (child == 0) {
-        if (pipeFd[1] != STDOUT_FILENO) {
-            ::dup2(pipeFd[1], STDOUT_FILENO);
-            ::close(pipeFd[1]);
-        }
-        ::close(pipeFd[0]);
-        std::vector<std::string> args = {
-            ffprobe,
-            "-v", "error",
-            "-select_streams", "v:0",
-            "-show_entries", "frame=width,height",
-            "-of", "csv=p=0",
-            "-read_intervals", "%+#1",
-            path,
-        };
-        auto argv = buildArgv(args);
-        ::execvp(ffprobe.c_str(), argv.data());
-        ::_exit(127);
-    }
-
-    ::close(pipeFd[1]);
-    std::string output;
-    char buffer[256];
-    bool probeTimedOut = false;
-    const auto probeDeadline = SteadyClock::now() + std::chrono::seconds(30);
-    for (;;) {
-        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
-            probeDeadline - SteadyClock::now()).count();
-        if (remaining <= 0) {
-            error = "ffprobe output timed out";
-            probeTimedOut = true;
-            break;
-        }
-        fd_set readfds;
-        FD_ZERO(&readfds);
-        FD_SET(pipeFd[0], &readfds);
-        timeval tv{};
-        tv.tv_sec = static_cast<time_t>(remaining / 1000);
-        tv.tv_usec = static_cast<suseconds_t>((remaining % 1000) * 1000);
-        const int ready = ::select(pipeFd[0] + 1, &readfds, nullptr, nullptr, &tv);
-        if (ready == 0) {
-            error = "ffprobe output timed out";
-            probeTimedOut = true;
-            break;
-        }
-        if (ready < 0) {
-            if (errno == EINTR) {
-                if (g_cancelRequested) break;
-                continue;
-            }
-            error = errorMessage("select for ffprobe output");
-            break;
-        }
-        const ssize_t readBytes = ::read(pipeFd[0], buffer, sizeof(buffer));
-        if (readBytes < 0) {
-            if (errno == EINTR) continue;
-            error = errorMessage("read ffprobe output");
-            break;
-        }
-        if (readBytes == 0) break;
-        output.append(buffer, static_cast<size_t>(readBytes));
-    }
-    ::close(pipeFd[0]);
-
-    int status = 0;
-    bool killed = false;
-    if (probeTimedOut) {
-        ::kill(child, SIGKILL);
-        while (::waitpid(child, &status, 0) < 0 && errno == EINTR) {
-        }
-        return false;
-    }
-    if (!reapWithTimeout(child, 30000, status, killed)) {
-        error = killed ? "ffprobe timed out and was killed"
-                       : errorMessage("waitpid for ffprobe");
-        return false;
-    }
-    if (!error.empty()) return false;
-    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-        error = "ffprobe exited with code " +
-                std::to_string(WIFEXITED(status) ? WEXITSTATUS(status) : -1);
-        return false;
-    }
-
-    const auto comma = output.find(',');
-    if (comma == std::string::npos) {
-        error = "unexpected ffprobe frame output: " + output;
-        return false;
-    }
-    width = static_cast<uint32_t>(std::strtoul(output.c_str(), nullptr, 10));
-    height = static_cast<uint32_t>(std::strtoul(output.c_str() + comma + 1, nullptr, 10));
-    if (width == 0 || height == 0) {
-        error = "invalid decoded frame size from ffprobe: " + output;
-        return false;
-    }
-    return true;
-}
-
-/// Older ffmpeg releases do not record AV1 crop side data when AMD's VAAPI
-/// encoder pads unaligned dimensions. The MP4 can advertise the requested
-/// 1920x1080 while the AV1 bitstream still decodes as 1920x1082. Emulate
-/// ffmpeg's fix by writing a clean-aperture (`clap`) atom sized to remove the
-/// padded rows from the decoded frame.
-bool normalizeAv1Crop(const std::string& path, uint32_t requestedWidth,
-                      uint32_t requestedHeight, uint32_t decodedWidth,
-                      uint32_t decodedHeight, bool& changed,
-                      std::string& error) {
-    changed = false;
-    error.clear();
-
-    int fd = ::open(path.c_str(), O_RDWR);
-    if (fd < 0) {
-        error = errorMessage("open MP4 for crop normalization");
-        return false;
-    }
-
-    struct stat fileInfo {};
-    if (::fstat(fd, &fileInfo) < 0 || fileInfo.st_size <= 0) {
-        error = errorMessage("stat MP4 for crop normalization");
-        ::close(fd);
-        return false;
-    }
-    size_t size = static_cast<size_t>(fileInfo.st_size);
-    void* mapping = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (mapping == MAP_FAILED) {
-        error = errorMessage("mmap MP4 for crop normalization");
-        ::close(fd);
-        return false;
-    }
-    uint8_t* data = static_cast<uint8_t*>(mapping);
-
-    auto fail = [&](const std::string& message) {
-        error = message;
-        ::munmap(mapping, size);
-        ::close(fd);
-        return false;
-    };
-
-    auto top = readBoxes(data, 0, size, error);
-    if (!error.empty()) return fail(error);
-    const Mp4Box* moov = findBox(top, "moov");
-    if (!moov) return fail("MP4 has no moov box");
-
-    auto moovChildren = readBoxes(data, moov->offset + moov->header,
-                                  moov->offset + moov->size, error);
-    if (!error.empty()) return fail(error);
-    const Mp4Box* trak = findBox(moovChildren, "trak");
-    if (!trak) return fail("MP4 has no trak box");
-
-    auto trakChildren = readBoxes(data, trak->offset + trak->header,
-                                  trak->offset + trak->size, error);
-    if (!error.empty()) return fail(error);
-    const Mp4Box* mdia = findBox(trakChildren, "mdia");
-    if (!mdia) return fail("MP4 has no mdia box");
-
-    auto mdiaChildren = readBoxes(data, mdia->offset + mdia->header,
-                                  mdia->offset + mdia->size, error);
-    if (!error.empty()) return fail(error);
-    const Mp4Box* minf = findBox(mdiaChildren, "minf");
-    if (!minf) return fail("MP4 has no minf box");
-
-    auto minfChildren = readBoxes(data, minf->offset + minf->header,
-                                  minf->offset + minf->size, error);
-    if (!error.empty()) return fail(error);
-    const Mp4Box* stbl = findBox(minfChildren, "stbl");
-    if (!stbl) return fail("MP4 has no stbl box");
-
-    auto stblChildren = readBoxes(data, stbl->offset + stbl->header,
-                                  stbl->offset + stbl->size, error);
-    if (!error.empty()) return fail(error);
-    const Mp4Box* stsd = findBox(stblChildren, "stsd");
-    if (!stsd || stsd->size < 17) return fail("MP4 has no stsd box");
-
-    auto entries = readBoxes(data, stsd->offset + stsd->header + 8,
-                             stsd->offset + stsd->size, error);
-    if (!error.empty()) return fail(error);
-    const Mp4Box* av01 = findBox(entries, "av01");
-    if (!av01 || av01->size < 86) return fail("MP4 has no AV1 sample entry");
-
-    const uint8_t* entry = data + av01->offset;
-    const uint32_t trackWidth = readBe16(entry + 32);
-    const uint32_t trackHeight = readBe16(entry + 34);
-
-    auto av01Children = readBoxes(data, av01->offset + 86,
-                                  av01->offset + av01->size, error);
-    if (!error.empty()) return fail(error);
-    if (findBox(av01Children, "clap")) {
-        ::munmap(mapping, size);
-        ::close(fd);
-        return true;
-    }
-
-    // `clap` applies to the decoded AV1 frame, so its aperture is the MP4
-    // track size minus the padding measured by ffprobe.
-    const uint32_t cropRight = decodedWidth > requestedWidth
-        ? decodedWidth - requestedWidth : 0;
-    const uint32_t cropBottom = decodedHeight > requestedHeight
-        ? decodedHeight - requestedHeight : 0;
-    if (cropRight == 0 && cropBottom == 0) {
-        ::munmap(mapping, size);
-        ::close(fd);
-        return true;
-    }
-    if (decodedWidth < requestedWidth || decodedHeight < requestedHeight ||
-        trackWidth <= cropRight || trackHeight <= cropBottom) {
-        return fail("cannot crop decoded AV1 frame " + std::to_string(decodedWidth) + "x" +
-                    std::to_string(decodedHeight) + " to " +
-                    std::to_string(requestedWidth) + "x" +
-                    std::to_string(requestedHeight));
-    }
-    const uint32_t apertureWidth = trackWidth - cropRight;
-    const uint32_t apertureHeight = trackHeight - cropBottom;
-
-    const std::array<Mp4Box const*, 7> chain = {
-        moov, trak, mdia, minf, stbl, stsd, av01,
-    };
-    for (const Mp4Box* box : chain) {
-        if (box->header != 8) return fail("64-bit MP4 box sizes are not supported");
-    }
-
-    constexpr size_t kClapSize = 40;
-    const size_t insertAt = av01->offset + 86;
-
-    std::array<uint8_t, kClapSize> clap{};
-    writeBe32(clap.data(), kClapSize);
-    std::memcpy(clap.data() + 4, "clap", 4);
-    writeBe32(clap.data() + 8, apertureWidth);
-    writeBe32(clap.data() + 12, 1);
-    writeBe32(clap.data() + 16, apertureHeight);
-    writeBe32(clap.data() + 20, 1);
-    // movenc writes negative centred offsets for a right/bottom crop.
-    writeBe32(clap.data() + 24, static_cast<uint32_t>(-static_cast<int32_t>(cropRight / 2)));
-    writeBe32(clap.data() + 28, 1);
-    writeBe32(clap.data() + 32, static_cast<uint32_t>(-static_cast<int32_t>(cropBottom / 2)));
-    writeBe32(clap.data() + 36, 1);
-
-    for (const Mp4Box* box : chain) {
-        writeBe32(data + box->offset, static_cast<uint32_t>(box->size + kClapSize));
-    }
-
-    // With faststart, moov precedes mdat, so inserting the atom shifts every
-    // sample offset past the insertion point.
-    const Mp4Box* stco = findBox(stblChildren, "stco");
-    if (stco && stco->header == 8 && stco->size >= 16) {
-        const uint32_t count = readBe32(data + stco->offset + 12);
-        for (uint32_t i = 0; i < count; ++i) {
-            uint8_t* slot = data + stco->offset + 16 + i * 4;
-            const uint32_t offset = readBe32(slot);
-            if (offset > insertAt) writeBe32(slot, offset + kClapSize);
-        }
-    }
-    const Mp4Box* co64 = findBox(stblChildren, "co64");
-    if (co64 && co64->header == 8 && co64->size >= 16) {
-        const uint32_t count = readBe32(data + co64->offset + 12);
-        for (uint32_t i = 0; i < count; ++i) {
-            uint8_t* slot = data + co64->offset + 16 + i * 8;
-            const uint64_t offset = readBe64(slot);
-            if (offset > insertAt) {
-                const uint64_t shifted = offset + kClapSize;
-                writeBe32(slot, static_cast<uint32_t>(shifted >> 32));
-                writeBe32(slot + 4, static_cast<uint32_t>(shifted));
-            }
-        }
-    }
-
-    const size_t newSize = size + kClapSize;
-    if (::ftruncate(fd, static_cast<off_t>(newSize)) < 0) {
-        return fail(errorMessage("grow MP4 for crop atom"));
-    }
-    ::munmap(mapping, size);
-    mapping = ::mmap(nullptr, newSize, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (mapping == MAP_FAILED) {
-        error = errorMessage("remap MP4 for crop atom");
-        ::close(fd);
-        return false;
-    }
-    uint8_t* grown = static_cast<uint8_t*>(mapping);
-    std::memmove(grown + insertAt + kClapSize, grown + insertAt, size - insertAt);
-    std::memcpy(grown + insertAt, clap.data(), clap.size());
-    ::msync(grown, newSize, MS_SYNC);
-    ::munmap(grown, newSize);
-    ::close(fd);
-
-    changed = true;
-    error.clear();
-    return true;
-}
-
 
 enum class Outcome {
     Completed,
@@ -1922,30 +1539,6 @@ int run(const Options& opt) {
               session.outcome != Outcome::EncoderError &&
               sawFinal && session.ffmpegExit == 0;
 
-    const auto cropStart = SteadyClock::now();
-    if (ok) {
-        uint32_t decodedWidth = 0;
-        uint32_t decodedHeight = 0;
-        std::string probeError;
-        if (!probeDecodedSize(opt, session.ram.video, decodedWidth, decodedHeight, probeError)) {
-            logLine("warn", "could not probe decoded AV1 size: " + probeError);
-        } else {
-            bool cropped = false;
-            std::string cropError;
-            if (!normalizeAv1Crop(session.ram.video, handshake.width, handshake.height,
-                                  decodedWidth, decodedHeight, cropped, cropError)) {
-                logLine("warn", "could not normalize AV1 crop: " + cropError);
-            } else if (cropped) {
-                logLine("info", "cropped padded AV1 frame from " +
-                                    std::to_string(decodedWidth) + "x" +
-                                    std::to_string(decodedHeight) + " to " +
-                                    std::to_string(handshake.width) + "x" +
-                                    std::to_string(handshake.height));
-            }
-        }
-    }
-    const auto cropEnd = SteadyClock::now();
-
     const auto muxStart = SteadyClock::now();
     if (ok && session.audioEnabled) {
         std::string muxError;
@@ -2008,7 +1601,6 @@ int run(const Options& opt) {
                 " ms receive=" + formatMs(spanMs(receiveStart, receiveEnd)) +
                 " ms stop_encoder=" + formatMs(spanMs(receiveEnd, encoderDone)) +
                 " ms audio_join=" + formatMs(spanMs(encoderDone, audioDone)) +
-                " ms crop=" + formatMs(spanMs(cropStart, cropEnd)) +
                 " ms mux=" + formatMs(spanMs(muxStart, muxEnd)) +
                 " ms publish=" + formatMs(spanMs(publishStart, publishEnd)) +
                 " ms log_copy=" + formatMs(spanMs(logCopyStart, logCopyEnd)) +
