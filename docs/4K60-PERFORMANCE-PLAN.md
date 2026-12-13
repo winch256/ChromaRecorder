@@ -1,8 +1,9 @@
 # 4K60 Recording Performance Plan (Tier 1 + Tier 2)
 
-Status: proposal, not yet implemented. Written 2026-12-13 from the
-1080p-vs-4K DEGAUSS log investigation (Geode logs
-`Geode 2026-12-13 12.31.37.log` = 1080p, `Geode 2026-12-13 12.33.34.log` = 4K).
+Status: Step 1.0 baseline complete (see `docs/BASELINE.md`); Tier 1+2
+implementation not started. Written 2026-12-13 from the 1080p-vs-4K DEGAUSS
+log investigation (Geode logs `Geode 2026-12-13 12.31.37.log` = 1080p,
+`Geode 2026-12-13 12.33.34.log` = 4K).
 
 This document is written so a reader with no prior context can implement,
 test, and validate both tiers. Read sections 1–3 first; each tier then has
@@ -170,6 +171,15 @@ changes that are independently revertible.
    `ffprobe` bitrate. Expected to reproduce section 2.2's right column.
 4. Throughput baseline with a prebuilt-frame sender against the real
    helper: expect ~41 fps receive (helper logs `timing: … receive=`).
+   Use `scripts/helper-throughput.py` (added for this step); it sends one
+   prebuilt frame repeatedly with the mod's separate header/payload writes.
+
+Result: captured 2026-12-13 at commit `8291522` and recorded in
+`docs/BASELINE.md` (build/test pass set, 1080p/4K DEGAUSS lines and probes,
+and 4K throughput medians). A fresh 4K confirmation take reproduced the
+pre-change signature (71 captured, 3217 duplicated, `video send` p50
+20.48 ms, 5.10 Mbps, 70 distinct frames). Re-run these steps on the comparison
+build before claiming a Tier 1 improvement.
 
 ### Step 1.1 — Helper: overlap socket reads with pipe writes
 
@@ -529,4 +539,5 @@ with log evidence):
 | `mod/src/main.cpp` | 2 | `nv12-readback` setting → handshake flag + frame size |
 | `mod/mod.json` | 2 | New setting definition |
 | `scripts/helper-selftest.py`, `scripts/run-helper-tests.sh` | 1, 2 | NV12 cases; (throughput tests need a prebuilt-frame sender, 3.2) |
+| `scripts/helper-throughput.py` | 1 | Prebuilt-frame sender used for the Step 1.0 and Step 1.5 throughput gates |
 | `docs/PROTOCOL.md`, `docs/ARCHITECTURE.md`, `docs/TESTING.md` | 1, 2 | Keep in sync per gate lists |

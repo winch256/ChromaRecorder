@@ -51,6 +51,7 @@ On a fresh install, recording works without editing any path settings. The `.geo
 | `docs/ARCHITECTURE.md` | Runtime process/data-flow design and failure handling |
 | `docs/PROTOCOL.md` | Wire protocol layout, session flow, validation, and versioning |
 | `docs/TESTING.md` | Verification checklist |
+| `docs/BASELINE.md` | Baseline of record: build/test pass set, 1080p/4K DEGAUSS metrics, helper throughput |
 | `docs/PLAYTEST.md` | Deterministic in-game playtest automation using an embedded auto level |
 | `docs/4K60-PERFORMANCE-PLAN.md` | Step-by-step Tier 1 + Tier 2 plan for sustaining 4K60 capture without quality loss |
 | `container/` | Podman scripts and local build image |

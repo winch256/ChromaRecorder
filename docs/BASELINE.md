@@ -1,0 +1,204 @@
+# Baseline
+
+Status: **Step 1.0 baseline captured 2026-12-13** at commit `8291522`
+("Remove clap atom crop normalization"). This is the before picture for
+`docs/4K60-PERFORMANCE-PLAN.md`; no Step 1.1+ behavior is included.
+
+## Environment
+
+| Item | Value |
+|---|---|
+| OS / kernel | Fedora Linux 45, kernel `7.3.8-300.fc45.x86_64` |
+| GPU | AMD Radeon RX 7700 XT (Navi 32), `/dev/dri/renderD128` |
+| Mesa / OpenGL | Mesa 26.2.8, OpenGL 4.6 (Compatibility Profile) |
+| Bottles / Flatpak | Bottles 67.7 sandbox, Flatpak 1.18.6, bottle `Geometry-Dash` |
+| Host ffmpeg | 9.0.2 (helper/tests launched directly on the host) |
+| Sandbox ffmpeg | 7.1.3 (the real in-game launch path) |
+| Python | 3.15.2 |
+| Mod/helper | protocol v9, rebuilt from `8291522` |
+
+Helper test runs were done with desktop apps open; `uptime` load average was
+roughly 2–4 during the throughput measurements. Compare medians, not single
+runs, on this machine.
+
+## Build and automated tests
+
+`./container/build-all.sh` completed and produced:
+
+| Artifact | Size |
+|---|---:|
+| `helper/bin/vaapi-recorder-helper` | 1.86 MB |
+| `mod/build-win/wing.vaapi-recorder.geode` | 3.0 MB |
+
+`./scripts/run-helper-tests.sh` after `./scripts/install.sh`: **16 pass,
+0 fail**. `USE_FLATPAK=1 ./scripts/run-helper-tests.sh`: **16 pass, 0 fail**.
+
+Pass set (both runs): `1080p60-audio`, `1080p60-video`, `audio-lead`,
+`double-reset`, `extreme-low`, `extreme-high`, `abort`,
+`drop-without-final-audio`, `drop-without-final-video`, `kill-after`,
+`hung-client`, `final-count-mismatch-frames`,
+`final-count-mismatch-audio`, `reset-path-failure`,
+`invalid-quality-rejected`, `no-shm-leftovers`.
+
+`./scripts/run-async-ipc-test.sh`: `async IPC wrapper test: ok`.
+
+Note: host runs of `run-helper-tests.sh` now test `helper/bin`; Flatpak runs
+test the installed copy under the bottle and warn if it is older than the
+build, so run `./scripts/install.sh` after a helper rebuild before trusting a
+sandbox result. `HELPER_TEST_BIN=/path` overrides either default.
+
+Representative 1080p helper timings from the Flatpak matrix (120 frames):
+
+```
+timing: startup=32.04 ms first_frame=351.95 ms receive=1243.20 ms
+        stop_encoder=30.20 ms audio_join=0.05 ms mux=30.58 ms
+        publish=0.14 ms log_copy=0.03 ms finalize=60.99 ms total=1336.27 ms
+```
+
+## Manual DEGAUSS baseline
+
+The 1080p run and the first 4K run are what motivated the performance plan.
+They were recorded on 2026-12-13 before any Tier 1 change. The 4K column was
+then re-recorded on current HEAD as a confirmation; it matches the first run
+within normal run-to-run variation.
+
+| | 1080p | 4K initial | 4K confirmation |
+|---|---|---|---|
+| Geode log | `Geode 2026-12-13 12.31.37.log` | `Geode 2026-12-13 12.33.34.log` | `Geode 2026-12-13 16.16.24.log` |
+| Output | `DEGAUSS_145646271.mp4` | `DEGAUSS_145646271_2.mp4` | `DEGAUSS_145646271.mp4` |
+| Sent frames | 2923 | 2923 | 2924 |
+| Captured | 2922 | **72** | **71** |
+| Duplicated | 1 | **3180** | **3217** |
+| Dropped | 0 | 0 | 0 |
+| PBO ready / copies | 2920 / 2920 | 2506 / **131** | 2526 / **127** |
+| PBO no-free-buffer | 0 | **799** | **811** |
+| `video send` p50/p95 | 1.407 / 2.303 ms | **20.479 / 28.671 ms** | **20.479 / 28.671 ms** |
+| `pbo copy` p50/p95 | 0.703 / 0.831 ms | 2.303 / 4.607 ms | 2.559 / 5.119 ms |
+| `render` p50/p95 | 0.207 / 0.639 ms | 0.415 / 1.151 ms | 0.415 / 1.023 ms |
+| Video bitrate | 36.54 Mbps | **5.19 Mbps** | **5.10 Mbps** |
+| `mpdecimate` distinct frames | 2906 | **70** | **70** |
+
+All three runs use AV1 CQP 20, `async_depth 4`, `b_depth 1`, GOP 120,
+tiles 0x0, queue depth 3, PBO async readback, and audio at 44100 Hz/2 ch.
+
+The initial 4K take is `_2.mp4` because a death/respawn auto-discard restarted
+the take; the helper finalized it normally (`ok: true`, 2923 frames). The
+duplicate counter spans both attempts because only `captured` is reset by
+`discardFrames()`. The confirmation take was a clean single attempt
+(`ok: true`, 2924 frames, no discard).
+
+Confirmation delta vs the initial 4K run: captured 71 vs 72, duplicated
+3217 vs 3180 (<1.2% higher), `no free buffer` 811 vs 799, identical
+`video send` p50/p95 (20.479/28.671 ms), video bitrate 5.10 vs 5.19 Mbps
+(1.8% lower), and 70 distinct frames in both. That is a reproduction: the
+starvation signature is unchanged.
+
+### Exact Geode lines
+
+1080p:
+
+```text
+Frame handoff: sent 2923 (captured 2922, duplicated 1, dropped 0); audio: 44100 Hz/2 ch, sent 2147328 samples, produced 2192384, consumed 2192384, ring peak 45056, dropped 0
+PBO readback: polls 2922, ready 2920, not-ready 2, issues 2922, copies 2920, copy failures 0, no free buffer 0
+Timing ms: frame p50/p95/p99 0.959/1.535/2.303 (max 4.607, n=2922); other stages p50/p95: reserve 0.001/0.001, render 0.207/0.639, readback 0.035/0.055, pbo copy 0.703/0.831, publish 0.008/0.010, video send 1.407/2.303, audio send 0.095/0.207
+```
+
+4K initial:
+
+```text
+Frame handoff: sent 2923 (captured 72, duplicated 3180, dropped 0); audio: 44100 Hz/2 ch, sent 2146304 samples, produced 2480128, consumed 2480128, ring peak 45568, dropped 0
+PBO readback: polls 3311, ready 2506, not-ready 805, issues 2512, copies 131, copy failures 0, no free buffer 799
+Timing ms: frame p50/p95/p99 0.447/2.303/4.607 (max 7.167, n=3311); other stages p50/p95: reserve 0.002/0.004, render 0.415/1.151, readback 0.027/0.079, pbo copy 2.303/4.607, publish 0.002/0.004, video send 20.479/28.671, audio send 0.119/0.415
+```
+
+4K confirmation (current HEAD):
+
+```text
+Frame handoff: sent 2924 (captured 71, duplicated 3217, dropped 0); audio: 44100 Hz/2 ch, sent 2146816 samples, produced 2503168, consumed 2503168, ring peak 45056, dropped 0
+PBO readback: polls 3343, ready 2526, not-ready 817, issues 2532, copies 127, copy failures 0, no free buffer 811
+Timing ms: frame p50/p95/p99 0.447/2.303/4.095 (max 9.215, n=3343); other stages p50/p95: reserve 0.002/0.004, render 0.415/1.023, readback 0.027/0.079, pbo copy 2.559/5.119, publish 0.002/0.004, video send 20.479/28.671, audio send 0.119/0.447
+```
+
+### Output probes
+
+```sh
+ffprobe -v error -select_streams v:0 \
+  -show_entries stream=codec_name,width,height,nb_frames,bit_rate \
+  -show_entries format=duration,size,bit_rate -of default=nw=1 "$f"
+ffmpeg -hide_banner -nostats -i "$f" -vf mpdecimate -an -f null -
+```
+
+| | 1080p | 4K initial (`_2.mp4`) | 4K confirmation |
+|---|---:|---:|---:|
+| Codec / size | AV1 1920x1080 | AV1 3840x2160 | AV1 3840x2160 |
+| `nb_frames` | 2923 | 2923 | 2924 |
+| Duration | 48.716667 s | 48.716667 s | 48.733333 s |
+| File size | 230,537,056 B | 39,630,290 B | 39,097,417 B |
+| Video stream bitrate | 36,537,201 b/s | 5,189,678 b/s | 5,099,769 b/s |
+| Format bitrate | 37,857,607 b/s | 6,507,881 b/s | 6,418,180 b/s |
+| `mpdecimate` kept | 2906 | 70 | 70 |
+
+The video-stream bitrates reproduce the plan's 36.5 Mbps and 5.19 Mbps rows;
+the confirmation is 5.10 Mbps, a 1.8% difference. File sizes are 220 MB,
+37.8 MiB, and 37.3 MiB.
+
+## Throughput baseline (prebuilt-frame sender)
+
+`scripts/helper-selftest.py` builds every frame in Python and tops out near
+38 fps at 4K even into a sink, so it cannot measure the pipeline. The new
+`scripts/helper-throughput.py` builds one RGBA frame and sends it repeatedly
+with separate header/payload `sendall` calls (the same shape as the mod's
+`AsyncIpc`), and reads the helper's own `receive=` timing line.
+
+Method: 240 frames of 3840x2160 RGBA, CQP 20, `async_depth 4`, `b_depth 1`,
+GOP 120, audio disabled, real `av1_vaapi` on `/dev/dri/renderD128`. The
+`receive` rate is frames divided by the helper's receive-loop wall time.
+
+| 4K run | Host ffmpeg 9.0.2 | Flatpak sandbox ffmpeg 7.1.3 |
+|---|---:|---:|
+| 1 | 37.40 fps | 39.66 fps |
+| 2 | 41.35 fps | 40.16 fps |
+| 3 | 38.59 fps | 39.47 fps |
+| 4 | 40.91 fps | 37.07 fps |
+| Median | **39.75 fps** | **39.57 fps** |
+| Spread | 37.40–41.35 | 37.07–40.16 |
+
+The plan expected ~41 fps receive. Both medians land at ~39.6–39.8 fps; the
+plan's 41 fps is inside the host spread (37.40–41.35) and 0.84 fps above the
+Flatpak maximum. Do not read a 1–2 fps difference as a regression without
+repeated runs at low system load.
+
+Reference points (Flatpak, 240 frames, stripes): 1080p 184.67, 198.69, 196.53
+fps (median 196.53); one 4K zero-content host run: 37.06 fps. These confirm the
+ceiling is the helper's serialized receive/write path, not socket bandwidth.
+
+Synthetic caveats: the same prebuilt frame is repeated, so it compresses more
+cheaply than real gameplay, and stripes/zero content is not DEGAUSS. Treat
+these numbers as pipeline ceilings and confirm every gate with a real DEGAUSS
+recording.
+
+Raw outputs and helper logs are kept in
+`<bottle>/drive_c/vaapi-recorder-throughput/`.
+
+## Reproduce
+
+```sh
+cd ~/gd-mod-workspace/vaapi-recorder
+./container/build-all.sh
+./scripts/install.sh                     # required for the Flatpak test run
+./scripts/run-helper-tests.sh
+USE_FLATPAK=1 ./scripts/run-helper-tests.sh
+./scripts/run-async-ipc-test.sh
+
+# Throughput (defaults: 4K, 240 frames, stripes, real helper + ffmpeg)
+./scripts/helper-throughput.py
+./scripts/helper-throughput.py --flatpak
+./scripts/helper-throughput.py --width 1920 --height 1080
+```
+
+Manual DEGAUSS check: set the game window to 3840x2160, enable **Log Timing
+Stats**, record DEGAUSS, then capture the `Frame handoff:`, `PBO readback:`,
+and `Timing ms:` lines from the Geode log and run the two probe commands above.
+The pre-Tier-1 baseline is expected to reproduce the 4K columns: ~71–72
+captured frames, ~3180–3220 duplicated, ~800 `no free buffer`, `video send`
+p50 ~20 ms, video bitrate ~5.1–5.2 Mbps, and ~70 distinct frames.

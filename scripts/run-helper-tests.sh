@@ -3,10 +3,12 @@
 #
 # Defaults to running helper/bin directly on the host. Set USE_FLATPAK=1 to run
 # inside the configured Bottles sandbox instead, matching the in-game launch
-# environment:
+# environment; that mode uses the installed helper, so run scripts/install.sh
+# after rebuilding. Override either default with HELPER_TEST_BIN=/path:
 #
 #   ./scripts/run-helper-tests.sh
 #   USE_FLATPAK=1 ./scripts/run-helper-tests.sh
+#   HELPER_TEST_BIN=/tmp/helper ./scripts/run-helper-tests.sh
 #
 # Failure cases: drop-without-final, kill-after, hung-client,
 # final-count-mismatch, and reset-path fault injection.
@@ -23,13 +25,30 @@ OUTDIR="${HELPER_TEST_OUTDIR:-$OUTPUT_DIR/helper-tests-$STAMP}"
 LOGDIR="${HELPER_TEST_LOGDIR:-/tmp/opencode/helper-tests-$STAMP}"
 USE_FLATPAK="${USE_FLATPAK:-0}"
 
+# env.sh points HELPER_BIN at the installed bottle copy. Host runs should test
+# the fresh build instead; the sandbox cannot see helper/bin, so Flatpak mode
+# keeps using the installed copy.
+if [ -n "${HELPER_TEST_BIN:-}" ]; then
+    HELPER_BIN="$HELPER_TEST_BIN"
+elif [ "$USE_FLATPAK" != "1" ]; then
+    HELPER_BIN="$HELPER_BUILD"
+elif [ -x "$HELPER_BIN" ] && [ "$HELPER_BUILD" -nt "$HELPER_BIN" ]; then
+    echo "WARN: installed helper is older than helper/bin; run ./scripts/install.sh" >&2
+fi
+
 mkdir -p "$OUTDIR" "$LOGDIR"
 
 if [ ! -x "$HELPER_BIN" ]; then
     echo "Missing helper: $HELPER_BIN" >&2
-    echo "Run ./container/build-helper.sh first." >&2
+    if [ "$USE_FLATPAK" = "1" ]; then
+        echo "Run ./scripts/install.sh first." >&2
+    else
+        echo "Run ./container/build-helper.sh first." >&2
+    fi
     exit 1
 fi
+
+echo "helper: $HELPER_BIN"
 
 HELPER_CMD=("$HELPER_BIN")
 if [ "$USE_FLATPAK" = "1" ]; then

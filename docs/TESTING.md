@@ -89,8 +89,28 @@ USE_FLATPAK=1 ./scripts/run-helper-tests.sh   # match the Bottles launch path
 ```
 
 Add `--debug-timing` to the helper to log the per-session timing line.
-The baseline of record, including the measured in-game rows, is in
-`docs/BASELINE.md`.
+
+### Throughput baseline (prebuilt-frame sender)
+
+`scripts/helper-selftest.py` builds each frame in Python and cannot measure
+pipeline throughput at 4K. Use the prebuilt-frame sender instead; it launches a
+real helper, sends one RGBA frame repeatedly with the same separate
+header/payload writes as the mod, and reports the helper's own `receive=` rate:
+
+```sh
+./scripts/helper-throughput.py --flatpak                     # 4K, 240 frames
+./scripts/helper-throughput.py --flatpak --width 1920 --height 1080
+./scripts/helper-throughput.py --pattern zero                # host ffmpeg
+```
+
+Expected on the baseline machine: `ok=True`, 4K receive ~39–41 fps (Flatpak
+sandbox and host ffmpeg are within run-to-run spread), 1080p ~185–200 fps.
+Run several times and compare medians; synthetic content is a pipeline ceiling,
+not a DEGAUSS measurement. Artifacts are kept under
+`<bottle>/drive_c/vaapi-recorder-throughput/`.
+
+The baseline of record, including the measured in-game rows and the full
+throughput table, is in `docs/BASELINE.md`.
 
 ### RAM buffering check
 
