@@ -4,7 +4,8 @@ Canonical narrative spec for the mod ↔ helper protocol. The executable source 
 truth is `shared/protocol.hpp`; update both together. `scripts/helper-selftest.py`
 contains an independent client implementation and must stay in sync.
 
-Current version: **v9**. The v9 commit/count delta is described below.
+Current version: **v10**. v9 added explicit FINAL counts; v10 adds an NV12
+pixel-format handshake flag (frame byte size follows the flag).
 
 ## Transport
 
@@ -22,7 +23,7 @@ Current version: **v9**. The v9 commit/count delta is described below.
 | Name | Value | Meaning |
 |---|---:|---|
 | `kMagic` | `0x57415231` (`"WAR1"`) | handshake magic |
-| `kVersion` | `9` | current protocol version |
+| `kVersion` | `10` | current protocol version |
 | `kStatusMagic` | `0x57415354` (`"WAST"`) | final-status magic |
 | `kAckAccepted` | `1` | ack accepted |
 | `kAckRejected` | `0` | ack rejected |
@@ -30,8 +31,12 @@ Current version: **v9**. The v9 commit/count delta is described below.
 | `kResetFrameIndex` | `0xFFFFFFFE` | discard attempt, keep session |
 | `kAbortFrameIndex` | `0xFFFFFFFD` | discard everything, end session |
 
-Codec: `Codec::AV1 = 2` is the only value. `FrameFlags::FlipVertical = 1 << 0`
-requests a vertical flip (helper `vflip` filter). `MessageType::Video = 0`.
+Codec: `Codec::AV1 = 2` is the only value. Frame flags:
+`FrameFlags::FlipVertical = 1 << 0` requests a vertical flip (helper `vflip`
+filter; RGBA only), and `FrameFlags::Nv12 = 1 << 1` selects NV12 transport
+(payload is `width * height * 3/2` bytes: Y plane then interleaved UV plane).
+`FlipVertical` and `Nv12` are mutually exclusive; the helper rejects a handshake
+that sets both or any unknown bit. `MessageType::Video = 0`.
 
 ## Message layouts
 
@@ -97,14 +102,17 @@ The helper replies with an `Ack`; the mod checks only `accepted`.
 | `index` | `u32` | frame index or control value |
 | `type` | `u32` | `MessageType::Video` (0) |
 
-For a normal frame, `size == width * height * 4` and the payload is RGBA8 with one
-row per scanline in the capture path's native orientation. If
-`FrameFlags::FlipVertical` is set, the helper reverses row order before encoding;
-the current mod compensates with its projection instead and sends flags `None`. The
-helper requires
-`index` to equal its current frame count (starting at 0 for each attempt). There is
-no explicit duplicate flag: a resent/duplicate frame is simply the next index with a
-previously captured payload.
+For a normal frame, `size` is the byte size for the handshake's pixel format:
+`width * height * 4` for RGBA8 (default, no `Nv12` flag) or
+`width * height * 3/2` for NV12 (`Nv12` flag set). RGBA payloads are one row per
+scanline in the capture path's native orientation. NV12 payloads are a full-size
+Y plane followed by a half-size interleaved UV plane, in the same row order the
+mod produced. If `FrameFlags::FlipVertical` is set (RGBA only), the helper
+reverses row order before encoding; the current mod compensates with its
+projection instead and normally sends no flip flag. The helper requires `index`
+to equal its current frame count (starting at 0 for each attempt). There is no
+explicit duplicate flag: a resent/duplicate frame is simply the next index with
+a previously captured payload.
 
 Control messages are zero-size unless noted:
 

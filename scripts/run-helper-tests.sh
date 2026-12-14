@@ -179,8 +179,11 @@ run_success_case() {
 # --- Successful encodes -----------------------------------------------------
 run_success_case "1080p60-audio" 120 1920 1080 120 20 4 1 120 0x0
 run_success_case "1080p60-video" 120 1920 1080 120 20 4 1 120 0x0 --no-audio
+run_success_case "1080p60-nv12" 120 1920 1080 120 20 4 1 120 0x0 --pixel-format nv12
+run_success_case "4k60-nv12" 60 3840 2160 60 20 4 1 120 0x0 --pixel-format nv12 --no-audio
 run_success_case "audio-lead" 120 640 360 120 20 4 1 120 0x0 --audio-lead
 run_success_case "double-reset" 60 640 360 120 20 4 1 120 0x0 --reset-after 30 --reset-after 60
+run_success_case "double-reset-nv12" 60 640 360 120 20 4 1 120 0x0 --pixel-format nv12 --reset-after 30 --reset-after 60
 run_success_case "extreme-low" 120 640 360 120 1 64 4 30 0x0
 run_success_case "extreme-high" 120 640 360 120 51 1 1 600 2x2
 

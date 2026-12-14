@@ -1,11 +1,12 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace vaapi_recorder::protocol {
 
 constexpr uint32_t kMagic = 0x57415231;        // "WAR1"
-constexpr uint32_t kVersion = 9;               // FINAL carries expected frame/sample counts
+constexpr uint32_t kVersion = 10;              // v10: Nv12 pixel-format flag
 constexpr uint8_t kAckAccepted = 1;
 constexpr uint8_t kAckRejected = 0;
 constexpr uint32_t kFinalFrameIndex = 0xFFFFFFFFu;
@@ -22,6 +23,9 @@ enum class Codec : uint32_t {
 enum FrameFlags : uint32_t {
     None = 0,
     FlipVertical = 1u << 0,
+    // Handshake flag: every video payload is NV12 (Y then UV, width*height*3/2
+    // bytes). Incompatible with FlipVertical (the helper rejects the combo).
+    Nv12 = 1u << 1,
 };
 
 // Video and audio use separate TCP streams so a slow ffmpeg pipe can never
@@ -130,6 +134,20 @@ inline const char* codecName(uint32_t codec) {
 
 inline bool usesTiles(const Handshake& handshake) {
     return handshake.tileColumns > 0 && handshake.tileRows > 0;
+}
+
+inline bool usesNv12(const Handshake& handshake) {
+    return (handshake.flags & FrameFlags::Nv12) != 0;
+}
+
+inline std::size_t frameBytes(uint32_t width, uint32_t height, bool nv12) {
+    const std::size_t pixels =
+        static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+    return nv12 ? (pixels * 3u) / 2u : pixels * 4u;
+}
+
+inline std::size_t frameBytes(const Handshake& handshake) {
+    return frameBytes(handshake.width, handshake.height, usesNv12(handshake));
 }
 
 } // namespace vaapi_recorder::protocol

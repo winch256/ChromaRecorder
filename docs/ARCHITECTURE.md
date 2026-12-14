@@ -1,4 +1,4 @@
-# Runtime Architecture (v9)
+# Runtime Architecture (v10)
 
 Wire format, message layouts, and session flow: see `PROTOCOL.md`. This document
 covers the runtime process/data-flow design.
@@ -13,7 +13,7 @@ covers the runtime process/data-flow design.
 │  │ Geode + wing.vaapi-recorder       │          │ vaapi-recorder-helper (native ELF)   │  │
 │  │                                   │  spawn   │                                      │  │
 │  │ button/keybind → start()          ├─────────►│ bind 127.0.0.1:27183 (video)         │  │
-│  │   → v9 handshake + output path    │   TCP    │ bind 127.0.0.1:27184 (PCM)           │  │
+│  │   → v10 handshake + output path    │   TCP    │ bind 127.0.0.1:27184 (PCM)           │  │
 │  │   ← Ack with planned path         │◄─────────┤ plan free output path                │  │
 │  │ FMOD DSP → lock-free ring ────────┼─ TCP PCM►│ sample-indexed f32le → RAM PCM file  │  │
 │  │ FBO capture + PBO readback        ├─────────►│ RGBA frames → ffmpeg stdin           │  │
@@ -45,7 +45,7 @@ Finalizing -> Idle`, plus `Aborting`. `start()` does only main-thread work
 create the output folder, attach the audio DSP, allocate the frame ring, create
 the FBO/projection delegate) and then hands the session to one owned lifecycle
 worker (an Arc task). That worker spawns the helper, connects both loopback
-sockets, and completes the v9 handshake; only then does the state become
+sockets, and completes the v10 handshake; only then does the state become
 `Recording` and the started callback fire. `captureFrame()` and the auto-stop
 hooks require `Recording`, so frames and stop timers cannot run during
 `Starting`.
@@ -149,7 +149,7 @@ Frame emission uses simulation time, not wall time: `m_totalTime` accumulates th
 * **Game/main thread:** hooks, FBO render, PBO issue/poll/copy, synchronous `glReadPixels` fallback, reserving/publishing ring slots, settings snapshot, and capture teardown. Never touches a socket and never waits for helper startup or the workers (the stop-time PBO flush is bounded to 100 ms).
 * **FMOD audio thread:** calls the pass-through DSP, copies interleaved stereo PCM into the session's lock-free `AudioQueue`, and never allocates or waits on IPC.
 * **Lifecycle worker:** one `async::TaskHolder` task per session. It owns spawn (on
-  Arc's blocking thread pool), both coroutine connect loops, the v9 handshake,
+  Arc's blocking thread pool), both coroutine connect loops, the v10 handshake,
   the video send loop, and finalization; it waits for the session's audio worker
   before returning to `Idle`.
 * **Video worker:** the lifecycle worker itself sends real or duplicate video frames on the video socket, handles discard controls/acks, then waits for the final status.
@@ -158,7 +158,7 @@ Frame emission uses simulation time, not wall time: `m_totalTime` accumulates th
 
 ## Direct encoding settings
 
-The settings menu passes these values to the helper in the v9 handshake and on the command line:
+The settings menu passes these values to the helper in the v10 handshake and on the command line:
 
 | Setting | ffmpeg/VAAPI option | Default | Range/values |
 |---|---|---:|---|
@@ -167,7 +167,7 @@ The settings menu passes these values to the helper in the v9 handshake and on t
 | B-frame Depth | `-b_depth` | 1 | 1-4 |
 | Keyframe Interval | `-g` | 120 frames (2 s at 60 fps) | 0.5-10 seconds, converted by Output FPS |
 | Tile Layout | `-tiles` + internal `-tile_groups 1` | Auto | Auto, 2x1, 2x2, 4x2 |
-| Record Game Audio | v9 handshake rate/channels + audio socket, `-c:a flac -sample_fmt s32` | On | stereo PCM from FMOD master mix |
+| Record Game Audio | v10 handshake rate/channels + audio socket, `-c:a flac -sample_fmt s32` | On | stereo PCM from FMOD master mix |
 
 Rate control stays fixed at CQP. `0` is not exposed for `-global_quality` because ffmpeg treats it as unset. `-low_power` is deliberately excluded: Mesa reports no usable AV1 entrypoint for it on RDNA3 here. Other AV1 VAAPI options are intentionally not in the UI because they are low-level, ineffective in CQP, or need a different rate-control design.
 

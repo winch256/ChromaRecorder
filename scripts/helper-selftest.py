@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Protocol v9 self-test: synthetic RGBA video and float PCM on separate sockets."""
+"""Protocol v10 self-test: synthetic RGBA/NV12 video and float PCM on separate sockets."""
 
 import argparse
 import array
@@ -11,7 +11,7 @@ import sys
 import time
 
 MAGIC = 0x57415231
-VERSION = 9
+VERSION = 10
 CODEC_AV1 = 2
 FINAL_FRAME_INDEX = 0xFFFFFFFF
 RESET_FRAME_INDEX = 0xFFFFFFFE
@@ -22,6 +22,8 @@ PCM = 0
 AUDIO_RESET = 1
 AUDIO_FINAL = 2
 AUDIO_ABORT = 3
+FLAG_FLIP_VERTICAL = 1 << 0
+FLAG_NV12 = 1 << 1
 # magic, version, token, width, height, fps, codec, quality, async depth,
 # b depth, gop, tile columns, tile rows, tile groups, flags, audio rate,
 # audio channels
@@ -63,6 +65,42 @@ def parse_tiles(value: str) -> tuple[int, int]:
     if not columns.isdigit() or not rows.isdigit():
         raise argparse.ArgumentTypeError("tiles must be Auto/0x0 or CxR, e.g. 2x2")
     return int(columns), int(rows)
+
+
+def frame_size(width: int, height: int, pixel_format: str) -> int:
+    if pixel_format == "nv12":
+        return width * height * 3 // 2
+    return width * height * 4
+
+
+def make_frame(width: int, height: int, index: int, pixel_format: str) -> bytes:
+    if pixel_format == "nv12":
+        y = bytearray(width * height)
+        uv = bytearray(width * height // 2)
+        marker = (index * 2) % max(width, 1)
+        for row_idx in range(height):
+            row = row_idx * width
+            for x in range(width):
+                y[row + x] = 235 if abs(x - marker) < 8 else 40
+        uv_w = width // 2
+        uv_h = height // 2
+        for row_idx in range(uv_h):
+            row = row_idx * uv_w * 2
+            for x in range(uv_w):
+                uv[row + x * 2] = 128
+                uv[row + x * 2 + 1] = 128
+        return bytes(y) + bytes(uv)
+
+    row = bytearray(width * 4)
+    frame = bytearray(width * height * 4)
+    marker = (index * 4) % width
+    for x in range(width):
+        value = 255 if abs(x - marker) < 8 else 40
+        row[x * 4 : x * 4 + 4] = bytes((value, value // 2, 0, 255))
+    for row_idx in range(height):
+        start = row_idx * width * 4
+        frame[start : start + len(row)] = row
+    return bytes(frame)
 
 
 def send_video(sock: socket.socket, index: int, payload: bytes) -> None:
@@ -121,6 +159,10 @@ def main() -> None:
     parser.add_argument("--audio-rate", type=int, default=48000)
     parser.add_argument("--audio-channels", type=int, default=2)
     parser.add_argument(
+        "--pixel-format", choices=["rgba", "nv12"], default="rgba",
+        help="video frame pixel format (handshake flag + frame size)",
+    )
+    parser.add_argument(
         "--no-audio", action="store_true",
         help="send video only (audio rate/channels become 0 in the handshake)",
     )
@@ -171,6 +213,7 @@ def main() -> None:
         raise SystemExit("audio channels must be between 1 and 8")
 
     tile_columns, tile_rows = args.tiles
+    flags = FLAG_NV12 if args.pixel_format == "nv12" else 0
     handshake = struct.pack(
         HANDSHAKE_FMT,
         MAGIC,
@@ -187,7 +230,7 @@ def main() -> None:
         tile_columns,
         tile_rows,
         args.tile_groups,
-        0,  # flags
+        flags,
         audio_rate,
         audio_channels,
     )
@@ -215,8 +258,6 @@ def main() -> None:
         if audio_enabled else "audio: disabled"
     )
 
-    row = bytearray(args.width * 4)
-    frame = bytearray(args.width * args.height * 4)
     send_failed = False
     index = 0
     generation = 0
@@ -242,19 +283,13 @@ def main() -> None:
         print(f"audio leading video by {total_samples} samples")
 
     for n in range(args.frames):
-        marker = (index * 4) % args.width
-        for x in range(args.width):
-            value = 255 if abs(x - marker) < 8 else 40
-            row[x * 4 : x * 4 + 4] = bytes((value, value // 2, 0, 255))
-        for y in range(args.height):
-            start = y * args.width * 4
-            frame[start : start + len(row)] = row
+        frame = make_frame(args.width, args.height, index, args.pixel_format)
 
         try:
             if audio_enabled and not args.audio_lead:
                 target = (index + 1) * audio_rate // args.fps
                 emit_audio(target - audio_samples)
-            send_video(sock, index, bytes(frame))
+            send_video(sock, index, frame)
         except OSError as exc:
             print(f"frame send failed after {n + 1} frames: {exc}")
             send_failed = True

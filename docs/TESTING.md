@@ -1,6 +1,6 @@
 # Testing Checklist
 
-Run these after each build, and again after changing protocol, capture, or encoder settings. Current coverage includes the protocol v9/session-hardening work, the frame queue, `/dev/shm` buffering, PBO readback, audio-first FMOD/FLAC capture, portable path conversion, bundled-helper packaging, and per-level/recorder state ownership.
+Run these after each build, and again after changing protocol, capture, or encoder settings. Current coverage includes the protocol v10/session-hardening work (explicit FINAL counts + NV12 pixel-format flag), the frame queue, `/dev/shm` buffering, PBO readback, audio-first FMOD/FLAC capture, portable path conversion, bundled-helper packaging, and per-level/recorder state ownership.
 
 For the automated version of the in-game checks using an embedded auto level, see `docs/PLAYTEST.md` and `scripts/playtest/run.sh`.
 
@@ -68,13 +68,14 @@ ffprobe -v error -show_entries \
 
 `codec_name=av1`, `codec_type=video`, `640x360`, `nb_frames=120`, `duration=2.0`; also `codec_name=flac`, `codec_type=audio`, `sample_rate=48000`, `channels=2`, `duration=2.0`. The client generates a 440 Hz sine so audio is easy to identify. The client also verifies the ack path, the final status path over TCP, and that the final file exists on storage.
 
-Additional protocol v9 cases, each with a fresh output path and helper process:
+Additional protocol v10 cases, each with a fresh output path and helper process:
 
 * `--audio-lead`: all PCM is sent before the first video frame. It must still succeed with 96,000 samples and no `gap` in the helper log; this proves audio is not paced by frame index.
 * `--no-audio`: the helper must not open the PCM socket and the MP4 must have no audio stream.
+* `--pixel-format nv12` (with and without audio): frame payloads are `w*h*3/2` bytes and the output is a valid AV1 MP4 (`nb_frames` matches, no audio stream for `--no-audio`). The scripted matrix also covers a 4K NV12 no-audio case.
 * `--abort`: no MP4, `.status.json`, or `.ffmpeg.log` may be created, and the helper log must say `recording aborted`.
 * Abort before the PCM client connects (e.g. video handshake followed immediately by `index=0xFFFFFFFD`): the helper must exit silently with `recording aborted before PCM client connected` and still leave no artifacts.
-* `--reset-after 30 --reset-after 60`: only the final 60 frames/48,000 samples survive, with two `discarding attempt` lines.
+* `--reset-after 30 --reset-after 60` (RGBA and NV12): only the final 60 frames/48,000 samples survive, with two `discarding attempt` lines.
 * `--drop-without-final` (audio on and video-only): both sockets close without `FINAL`; the helper must publish nothing and leave no MP4/status/log artifact.
 * `--kill-after N`: the client disappears mid-stream; no publish, no orphan, no `/dev/shm` leftovers.
 * `--hung-client`: the client handshakes and then stops sending; the helper aborts within `--watchdog-seconds` and leaves no artifacts.

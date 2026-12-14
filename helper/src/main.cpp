@@ -773,6 +773,7 @@ bool startEncoder(const Options& opt, const Handshake& handshake,
         const std::string dimensions = std::to_string(handshake.width) + "x" +
                                        std::to_string(handshake.height);
         const std::string gop = std::to_string(handshake.gop);
+        const bool nv12 = usesNv12(handshake);
         const std::string filter = (handshake.flags & FrameFlags::FlipVertical)
             ? "vflip,format=nv12,hwupload"
             : "format=nv12,hwupload";
@@ -783,7 +784,7 @@ bool startEncoder(const Options& opt, const Handshake& handshake,
             "-loglevel", "warning",
             "-vaapi_device", opt.device,
             "-f", "rawvideo",
-            "-pixel_format", "rgba",
+            "-pixel_format", nv12 ? "nv12" : "rgba",
             "-video_size", dimensions,
             "-framerate", std::to_string(handshake.fps),
             "-i", "pipe:0",
@@ -1170,6 +1171,9 @@ int run(const Options& opt) {
         handshake.tileColumns > 4 || handshake.tileRows > 4 ||
         (handshake.tileColumns == 0) != (handshake.tileRows == 0) ||
         handshake.tileGroups == 0 || handshake.tileGroups > 16 ||
+        (handshake.flags & ~(FrameFlags::FlipVertical | FrameFlags::Nv12)) != 0 ||
+        ((handshake.flags & FrameFlags::FlipVertical) != 0 &&
+         (handshake.flags & FrameFlags::Nv12) != 0) ||
         (handshake.audioSampleRate == 0
              ? handshake.audioChannels != 0
              : handshake.audioSampleRate < 8000 || handshake.audioSampleRate > 192000 ||
@@ -1291,9 +1295,10 @@ int run(const Options& opt) {
     const std::string tiles = usesTiles(handshake)
         ? std::to_string(handshake.tileColumns) + "x" + std::to_string(handshake.tileRows)
         : "auto";
+    const std::string pixelFormat = usesNv12(handshake) ? "nv12" : "rgba";
     logLine("info", "streaming " + std::to_string(handshake.width) + "x" +
                         std::to_string(handshake.height) + "@" + std::to_string(handshake.fps) +
-                        " as av1_vaapi (CQP " + std::to_string(handshake.quality) +
+                        " as " + pixelFormat + " av1_vaapi (CQP " + std::to_string(handshake.quality) +
                         ", async_depth " + std::to_string(handshake.asyncDepth) +
                         ", b_depth " + std::to_string(handshake.bDepth) +
                         ", gop " + std::to_string(handshake.gop) +
@@ -1303,7 +1308,7 @@ int run(const Options& opt) {
         return session.failAfterAck("could not start ffmpeg", Outcome::EncoderError, -1);
     }
 
-    const size_t expected = static_cast<size_t>(handshake.width) * handshake.height * 4u;
+    const size_t expected = frameBytes(handshake);
     std::vector<uint8_t> frame(expected);
     bool sawFinal = false;
     FinishRequest finish{};
