@@ -7,7 +7,8 @@ Status: **Step 1.0 baseline captured 2026-12-13** at commit `8291522`
 > **Update:** Step 1.1 (helper ffmpeg pipe enlargement) completed
 > 2026-12-13. The measurements below remain the pre-change reference; the
 > post-change 4K throughput result is recorded in the Step 1.1 result in
-> `docs/4K60-PERFORMANCE-PLAN.md`.
+> `docs/4K60-PERFORMANCE-PLAN.md`. A post-1.1/pre-1.3 confirmation take
+> recorded 2026-12-14 is in the next section.
 
 ## Environment
 
@@ -146,6 +147,55 @@ ffmpeg -hide_banner -nostats -i "$f" -vf mpdecimate -an -f null -
 The video-stream bitrates reproduce the plan's 36.5 Mbps and 5.19 Mbps rows;
 the confirmation is 5.10 Mbps, a 1.8% difference. File sizes are 220 MB,
 37.8 MiB, and 37.3 MiB.
+
+### Post-1.1 confirmation, pre-1.3 (2026-12-14)
+
+Recorded on current HEAD (`c714dbb`: Step 1.1 pipe enlargement plus the
+Step 1.2 FIFO-duplicate revert), queue depth 3, PBO ring 3. This is the
+evidence for the Step 1.3 depth decision in `docs/4K60-PERFORMANCE-PLAN.md`.
+
+| | 4K confirmation (pre-1.1) | Post-1.1, pre-1.3 |
+|---|---|---|
+| Geode log | `Geode 2026-12-13 16.16.24.log` | `Geode 2026-12-14 17.52.46.log` |
+| Output | `DEGAUSS_145646271.mp4` | `DEGAUSS_145646271.mp4` |
+| Sent frames | 2924 | 2923 |
+| Captured | 71 | **84** |
+| Duplicated | 3217 | 3197 |
+| Dropped | 0 | 0 |
+| PBO polls / ready / not-ready | 3343 / 2526 / 817 | 3343 / 2527 / 816 |
+| PBO issues / copies | 2532 / 127 | 2533 / 146 |
+| PBO no-free-buffer | 811 | **810** |
+| `video send` p50/p95 | 20.479 / 28.671 ms | 20.479 / 26.623 ms |
+| `pbo copy` p50/p95 | 2.559 / 5.119 ms | 2.559 / 5.119 ms |
+| `render` p50/p95 | 0.415 / 1.023 ms | 0.447 / 1.151 ms |
+| Video bitrate | 5.10 Mbps | **5.98 Mbps** |
+| `mpdecimate` distinct frames | 70 | **82** |
+| File size | 39,097,417 B | 44,463,376 B |
+
+Exact lines (post-1.1 take; the death/respawn discard at 17:53:12 means the
+duplicate and PBO counters span both attempts, while `sent` and `captured`
+describe the live attempt, as in the initial 4K baseline):
+
+```text
+Frame handoff: sent 2923 (captured 84, duplicated 3197, dropped 0); audio: 44100 Hz/2 ch, sent 2147328 samples, produced 2502144, consumed 2502144, ring peak 45056, dropped 0
+PBO readback: polls 3343, ready 2527, not-ready 816, issues 2533, copies 146, copy failures 0, no free buffer 810
+Timing ms: frame p50/p95/p99 0.447/2.559/4.607 (max 7.679, n=3343); other stages p50/p95: reserve 0.002/0.004, render 0.447/1.151, readback 0.029/0.079, pbo copy 2.559/5.119, publish 0.002/0.002, video send 20.479/26.623, audio send 0.119/0.415
+```
+
+Probe: AV1 3840x2160, `nb_frames` 2923, duration 48.716667 s, file size
+44,463,376 B, video bitrate 5,983,387 b/s, `color_range=tv`. A
+`freezedetect` pass shows distinct frames spread over the whole take
+(last freeze segment starts at 46.63 s, the end-screen tail), i.e. pacing
+is correct and this is not the reverted Step 1.2 compressed-early /
+frozen-tail failure mode.
+
+Delta vs the pre-1.1 confirmation: captured +18% (84 vs 71), distinct
+frames +17% (82 vs 70), video bitrate +17% (5.98 vs 5.10 Mbps), and an
+unchanged starvation signature (`no free buffer` 810 vs 811, `video send`
+p50 identical at 20.479 ms) — the Step 1.1 pipe gain, with queue-full
+still dominating: 2,527 ready PBOs but only 146 copies and 0 copy
+failures, so 2,381 ready frames (94% of ready) were dropped because no
+queue slot was free.
 
 ## Throughput baseline (prebuilt-frame sender)
 

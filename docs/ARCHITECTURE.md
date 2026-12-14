@@ -114,7 +114,7 @@ still unsupported.
 
 ## Capture path (adapted from EclipseMenu)
 
-1. `start()` allocates a bounded ring of `Frame Queue Depth` RGBA buffers (default 3), an FBO with an RGBA8 texture, and (when `use-pbo` is on) a 3-buffer pixel-pack-buffer ring. It returns as soon as that main-thread preparation is done; the helper launch and socket handshake run on the lifecycle worker. Frames are not captured until the session reaches `Recording`.
+1. `start()` allocates a bounded ring of `Frame Queue Depth` RGBA buffers (default 8), an FBO with an RGBA8 texture, and (when `use-pbo` is on) a 5-buffer pixel-pack-buffer ring. It returns as soon as that main-thread preparation is done; the helper launch and socket handshake run on the lifecycle worker. Frames are not captured until the session reaches `Recording`.
 2. If **Record Game Audio** is enabled, `AudioCapture` attaches a pass-through custom DSP to FMOD's master channel group. It copies audio unchanged to the speakers and publishes the final stereo mix into a 16-second lock-free `AudioQueue` ring without allocating or blocking on the audio thread. The audio worker stays gated until the first real video frame is published; at that point the ring is cleared at the producer's current head, so startup pre-roll is discarded and sample 0 matches video frame 0.
 3. A `CCDirectorDelegate` replaces `updateProjection()` so the FBO render uses an inverted-Y orthographic projection; combined with `glReadPixels`' bottom-up rows, the video ends up upright.
 4. On each output frame tick (`GJBaseGameLayer::update`):
@@ -195,7 +195,7 @@ Rate control stays fixed at CQP. `0` is not exposed for `-global_quality` becaus
 
 ## Extension points
 
-* **Performance:** the bounded frame queue, `/dev/shm` video/audio buffering, and 3-buffer PBO readback are in place. The single-render path (present + `vflip`) is deferred: five 1080p/60 DEGAUSS runs with Force TPS off measured render at 0.159–0.175 ms p50 versus a 0.703 ms p50 PBO copy, with no dropped frames. Reopen it only if a controlled comparison shows a meaningful gameplay benefit.
+* **Performance:** the bounded frame queue (default depth 8), `/dev/shm` video/audio buffering, and 5-buffer PBO readback are in place. The single-render path (present + `vflip`) is deferred: five 1080p/60 DEGAUSS runs with Force TPS off measured render at 0.159–0.175 ms p50 versus a 0.703 ms p50 PBO copy, with no dropped frames. Reopen it only if a controlled comparison shows a meaningful gameplay benefit.
 * **Audio:** v9 makes PCM authoritative: a pass-through DSP feeds a lock-free ring, a dedicated socket carries monotonic sample-indexed chunks, and the helper muxes 32-bit FLAC by sample timing. Source-track separation is out of scope.
 * **Session abort:** leaving a level sends `kAbortFrameIndex`; the helper kills ffmpeg, deletes the `/dev/shm` buffers and exits without publishing a video or status file. This is distinct from the respawn discard, which restarts ffmpeg inside the same session.
 * **Other codecs:** would require reintroducing codec selection and protocol validation; intentionally out of scope for this prototype.

@@ -257,7 +257,7 @@ background helper launch.
 
 ### PBO readback check
 
-* With **Async PBO Readback** on (default), start a take and confirm the Geode log's `Recording requested`/`Recording started` lines end with `readback PBO async`, followed later by a `PBO readback: polls ..., ready ..., not-ready ..., issues ..., copies ..., copy failures 0, no free buffer ...` line. The final `Timing` line gains a `pbo copy` p50/p95.
+* With **Async PBO Readback** on (default), start a take and confirm the Geode log's `Recording requested`/`Recording started` lines end with `readback PBO async`, the `PBO setup:` debug line shows `pboCount=5`, followed later by a `PBO readback: polls ..., ready ..., not-ready ..., issues ..., copies ..., copy failures 0, no free buffer ...` line. The final `Timing` line gains a `pbo copy` p50/p95.
 * Confirm video is upright and matches the preview, including a shader level. The FBO render, projection delegate, and `ShaderLayer` flip are unchanged, so any visual regression is a blocker.
 * Enable **Log Timing Stats** and compare `readback` and `pbo copy`: `readback` should be tens of microseconds (async issue), the data movement should appear in `pbo copy`, and `frame` p50 should be lower than the synchronous path at the same settings.
 
@@ -305,7 +305,7 @@ the resulting video for orientation and shader/visual regressions.
 
 ### Frame queue check
 
-* With the default queue depth of 3, play normally and confirm the Geode log ends with `Frame handoff: sent ...` including `audio: 48000 Hz/2 ch, sent N samples, produced ..., consumed ..., ring peak ..., dropped 0`.
+* With the default queue depth of 8, play normally and confirm the `Recording requested` line shows `frame queue 8` and the Geode log ends with `Frame handoff: sent ...` including `audio: 48000 Hz/2 ch, sent N samples, produced ..., consumed ..., ring peak ..., dropped 0`.
 * To force backpressure, set `Frame Queue Depth` to 1 and record at 1080p/60. Gameplay should remain responsive; video `duplicated` should be greater than zero when the worker falls behind, but the audio `sent` count should still track `produced` and the final audio must not skip.
 * Confirm audio `dropped 0` during normal play. The audio worker drains continuously, so a slow video pipe must not cause silence padding or lost samples.
 * After a death/respawn, confirm video `dropped` increases only for stale frames, the audio generation resets, and the final video/audio still contains only the surviving attempt.

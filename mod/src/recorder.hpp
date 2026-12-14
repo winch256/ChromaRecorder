@@ -55,7 +55,7 @@ struct RecorderSettings : StreamSettings {
     /// Populated by buildRecorderSettings when a path setting cannot be
     /// converted. Recorder::start turns it into a user-facing notification.
     std::string pathError;
-    uint32_t queueDepth = 3;
+    uint32_t queueDepth = 8;
     bool audioEnabled = true;
     bool debugTiming = false;
     // Opt-out for the asynchronous pixel-pack-buffer readback path. When false

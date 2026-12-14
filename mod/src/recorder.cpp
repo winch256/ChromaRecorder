@@ -603,7 +603,9 @@ public:
     }
 
 private:
-    static constexpr size_t kPboCount = 3;
+    // Five in-flight readbacks hide multi-tick GPU latency at 4K (~166 MB
+    // VRAM there); poll/copy still harvest only the oldest ready frame.
+    static constexpr size_t kPboCount = 5;
 
     struct PboSlot {
         GLuint buffer = 0;
@@ -622,11 +624,12 @@ private:
         while (glGetError() != GL_NO_ERROR) {}
         auto version = reinterpret_cast<char const*>(glGetString(GL_VERSION));
         auto renderer = reinterpret_cast<char const*>(glGetString(GL_RENDERER));
-        geode::log::debug("PBO setup: GL_VERSION={} GL_RENDERER={} pboExtension={}",
+        geode::log::debug("PBO setup: GL_VERSION={} GL_RENDERER={} pboExtension={} pboCount={}",
                          version ? version : "?",
                          renderer ? renderer : "?",
                          static_cast<bool>(GLEW_ARB_pixel_buffer_object ||
-                                           GLEW_EXT_pixel_buffer_object));
+                                           GLEW_EXT_pixel_buffer_object),
+                         m_pbo.size());
         GLint oldPbo = 0;
         glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &oldPbo);
         for (auto& pbo : m_pbo) {

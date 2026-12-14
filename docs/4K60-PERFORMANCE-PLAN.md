@@ -4,8 +4,10 @@ Status: Step 1.0 baseline complete (see `docs/BASELINE.md`); Step 1.1
 helper pipe enlargement complete 2026-12-13 (see the Step 1.1 result);
 Step 1.2 duplicate coalescing was implemented in `3a46c4d` and reverted
 2026-12-14 after DEGAUSS evidence showed it breaks CFR pacing (see the
-Step 1.2 result). Steps 1.3+ and Tier 2 not started; sparse tick-indexed
-CFR is an optional Tier 2 refinement (Step 2.7). Written 2026-12-13 from
+Step 1.2 result); Step 1.3 depth knobs complete 2026-12-14 (queue-depth
+default 3 → 8, PBO ring 3 → 5, on the post-1.1 DEGAUSS evidence; see the
+Step 1.3 result). Step 1.4 gates and Tier 2 not started; sparse
+tick-indexed CFR is an optional Tier 2 refinement (Step 2.7). Written 2026-12-13 from
 the 1080p-vs-4K DEGAUSS log investigation (Geode logs
 `Geode 2026-12-13 12.31.37.log` = 1080p,
 `Geode 2026-12-13 12.33.34.log` = 4K). Simplified: helper reader/writer
@@ -51,8 +53,8 @@ audio remains the clock on its own socket (see `docs/DESIGN.md`).
 GD main thread (mod, under Wine)
   GJBaseGameLayer::visit hook -> Recorder::captureFrame()
     -> render scene into offscreen FBO (RenderTexture::renderAndIssuePbo)
-    -> async PBO readback (ring of 3, fences)
-    -> copy PBO into FrameQueue slot            (queueDepth=3 slots)
+    -> async PBO readback (ring of 5 by default, fences)
+    -> copy PBO into FrameQueue slot            (queueDepth=8 slots by default)
     -> AsyncIpc::sendFrame() over TCP loopback  (worker thread)
 helper (native Linux, helper/src/main.cpp)
   -> readExact() 33.2 MB frame from socket      (single thread)
@@ -261,16 +263,64 @@ it would recreate the same time shift.
 ### Step 1.3 — Depth knobs (measure, don't guess)
 
 - `FrameQueue` depth comes from the `frame-queue-depth` setting
-  (default 3, max 8; `mod/mod.json`, clamped in `buildRecorderSettings`).
+  (was default 3, now 8 per the result below; max 8; `mod/mod.json`,
+  clamped in `buildRecorderSettings`).
   At 4K RGBA each slot is 33.2 MB of host RAM (266 MB at depth 8) — fine,
   but raise the *default* only if DEGAUSS 4K logs show queue-full drops
   still dominating with the restored FIFO duplicates (Step 1.2 revert).
   Note the setting text says "when full, the recorder sends duplicate
   frames" — still true.
-- PBO ring size is `RenderTexture::kPboCount = 3` (`recorder.cpp`) ×
-  33.2 MB VRAM at 4K. Try 4–5 only with evidence of `pboNoFree`
+- PBO ring size is `RenderTexture::kPboCount` (was 3, now 5 per the
+  result below; `recorder.cpp`) × 33.2 MB VRAM at 4K. Try 4–5 only with evidence of `pboNoFree`
   (`no free buffer`) dominating after the other steps; each extra PBO is
   one more frame of GPU→CPU latency hiding.
+
+**Result (2026-12-14): complete — both conditions in this step were met
+by the new pre-1.3 DEGAUSS take, so both defaults were raised.** The take
+was recorded on `c714dbb` (Step 1.1 pipe + Step 1.2 FIFO revert) before
+this step started: `Geode 2026-12-14 17.52.46.log`,
+`DEGAUSS_145646271.mp4` (44,463,376 B; see the post-1.1 section in
+`docs/BASELINE.md` for the full lines and probe). Headline numbers:
+captured 84, duplicated 3197, dropped 0; PBO polls 3343, ready 2527,
+not-ready 816, issues 2533, copies 146, copy failures 0, no free buffer
+810; `video send` p50/p95 20.479/26.623 ms; video bitrate 5.98 Mbps;
+`mpdecimate` kept 82. `freezedetect` shows distinct frames spread over
+the whole 48.7 s with the last freeze segment starting at 46.63 s (the
+end-screen tail), confirming correct CFR pacing — not the reverted
+Step 1.2 failure mode.
+
+Queue-full dominates: 2,527 PBOs became ready but only 146 were copied
+and there were 0 copy failures, so 2,381 ready frames (94% of ready)
+were dropped at `FrameQueue::reserve()` because no slot was free
+(`dropped 0` is the worker's stale-generation counter, not this path;
+the visible symptom is the duplicate markers). PBO ring exhaustion also
+dominates its category: `no free buffer` fired on 810 of the 816
+not-ready polls. Both Step 1.3 triggers are therefore met. Versus the
+pre-1.1 baseline confirmation (71 captured, 70 distinct, 5.10 Mbps,
+811 no-free), the Step 1.1 pipe alone gave +18% captured (84),
+82 distinct frames (+17%), and 5.98 Mbps (+17%) with the starvation
+signature otherwise unchanged.
+
+Changes made:
+
+- `frame-queue-depth` default 3 → **8** (`mod/mod.json`, plus the
+  `RecorderSettings::queueDepth` fallback in `recorder.hpp`; the 1–8
+  clamp is unchanged). Cost at 4K RGBA: 266 MB of queue slots instead
+  of 100 MB (plus the 33 MB retained last frame). `queue.reset()`
+  zero-initializes the slots on the main thread at start, so watch the
+  one-off `Start request` timing on the next 4K take.
+- `RenderTexture::kPboCount` 3 → **5** (`recorder.cpp`), and the
+  `PBO setup:` debug log now reports `pboCount=5` so a take can confirm
+  the ring size took effect. Cost at 4K: 166 MB VRAM instead of 100 MB.
+
+Expectation, not a gate: a simple FIFO simulation (one message per
+60 fps tick, constant 20.479 ms send, slots held until the worker sends
+the real frame; PBO readiness ignored) predicts 85 captured at depth 3
+— the take measured 84 — and ~134 at depth 5, ~200 at depth 8. That is
+a Tier 1 mitigation (more unique frames per backlog traversal), nowhere
+near 60 unique fps, and pacing must stay FIFO-correct. The manual
+re-record with the new defaults is part of the Step 1.4 gates below;
+Tier 2 remains the tier expected to sustain 4K60.
 
 ### Step 1.4 — Tier 1 mitigation gates
 
@@ -531,11 +581,11 @@ synthesis, FINAL total), `scripts/helper-selftest.py` /
 ## 6. Sequencing, dependencies, and open decisions
 
 Recommended order: **Step 1.0 baseline (complete) → Step 1.1 (complete) →
-Step 1.2 revert (complete) → optional Step 1.3 depth knobs → Tier 2
+Step 1.2 revert (complete) → Step 1.3 depth knobs (complete: defaults
+8/5 on DEGAUSS evidence) → Step 1.4 gates → Tier 2
 (2.1–2.6) → final 4K60 gates**, with Step 2.7 sparse tick-indexed CFR as
-an optional refinement if NV12 duplicates remain frequent. Step 1.3
-depth knobs are only for evidence-backed tuning. Tier 2 can land before
-the remaining Tier 1 knobs if preferred. Helper reader/writer threading
+an optional refinement if NV12 duplicates remain frequent. Helper
+reader/writer threading
 is excluded from this simplified plan and should only be reconsidered if
 post-Tier-2 measurements still finger the helper receive loop at NV12
 sizes.
@@ -548,7 +598,7 @@ with log evidence):
 | Helper reader/writer threading | Out (deferred) | Post-Tier-2 logs show helper receive bottleneck at 12.4 MB frames |
 | Sparse tick-indexed CFR (2.7 optional) | Optional Tier 2 refinement | NV12 FIFO duplicates remain frequent |
 | Drop-oldest slot recycling (2.7 optional) | Out for FIFO baseline | Only with explicit ticks (Step 2.7) |
-| Default queue depth / PBO count (1.3) | 3 / 3 | Queue-full or `pboNoFree` dominates in 4K logs |
+| Default queue depth / PBO count (1.3) | 8 / 5 (raised from 3 / 3 in Step 1.3) | Post-1.3 DEGAUSS shows no gain, or the 4K start-time/memory cost is objectionable |
 | Mod `SO_SNDBUF` (1.1 optional) | Skip | qsox exposes a clean handle |
 | NV12 setting default (2.2) | On, after 2.5 gate | Plane-level PSNR <45 dB |
 | GLSL version / texture formats (2.3) | `#version 120`, `GL_R8`/`GL_RG8` | Driver through Wine rejects |
@@ -570,9 +620,10 @@ with log evidence):
 - **Protocol pairing (2.1).** Version bump + bundled helper means
   mod/helper mismatch surfaces as a handshake rejection — annoying but
   safe; verify `scripts/install.sh` path updates both together.
-- **Memory.** At 4K RGBA the mod queue slots (3×33 MB), retained last
-  frame (33 MB), PBO ring (3×33 MB VRAM), and helper frame buffer
-  (33 MB) total roughly 165 MB host / 100 MB VRAM in the worst case —
+- **Memory.** At 4K RGBA with the Step 1.3 defaults, the mod queue
+  slots (8×33 MB), retained last frame (33 MB), PBO ring (5×33 MB
+  VRAM), and helper frame buffer (33 MB) total roughly 330 MB host /
+  166 MB VRAM in the worst case —
   acceptable on the test machine; Tier 2 cuts all of these by 2.7×.
 
 ## 8. Quick reference — files touched
@@ -580,11 +631,11 @@ with log evidence):
 | File | Tier | Change |
 |---|---|---|
 | `helper/src/main.cpp` | 1, 2 | Pipe size; NV12 size/args/validation (no receive-loop threading); optional 2.7 gap synthesis |
-| `mod/src/recorder.hpp` | 1, 2 | `FrameQueue` FIFO duplicate markers (Step 1.2 revert); `RecorderSettings.useNv12`; optional 2.7 tick fields |
-| `mod/src/recorder.cpp` | 1, 2 | FIFO duplicate semantics restored; NV12 conversion + readback in `RenderTexture`; optional 2.7 tick assignment |
+| `mod/src/recorder.hpp` | 1, 2 | `FrameQueue` FIFO duplicate markers (Step 1.2 revert); queue-depth default 8 (Step 1.3); `RecorderSettings.useNv12`; optional 2.7 tick fields |
+| `mod/src/recorder.cpp` | 1, 2 | FIFO duplicate semantics restored; PBO ring 5 (Step 1.3, `kPboCount`); NV12 conversion + readback in `RenderTexture`; optional 2.7 tick assignment |
 | `shared/protocol.hpp` | 2 | `FrameFlags::Nv12`, `kVersion` 10; optional 2.7 tick-index semantics |
 | `mod/src/main.cpp` | 2 | `nv12-readback` setting → handshake flag + frame size |
-| `mod/mod.json` | 2 | New setting definition |
+| `mod/mod.json` | 1, 2 | Frame-queue-depth default 8 (Step 1.3); new NV12 setting definition (Step 2.2) |
 | `scripts/helper-selftest.py`, `scripts/run-helper-tests.sh` | 1, 2 | NV12 cases; (throughput tests need a prebuilt-frame sender, 3.2) |
 | `scripts/helper-throughput.py` | 1 | Prebuilt-frame sender used for the Step 1.0 and Step 1.4 throughput gates |
 | `docs/PROTOCOL.md`, `docs/ARCHITECTURE.md`, `docs/TESTING.md` | 1, 2 | Keep in sync per gate lists |
