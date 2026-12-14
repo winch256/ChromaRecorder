@@ -120,7 +120,7 @@ still unsupported.
 4. On each output frame tick (`GJBaseGameLayer::update`):
    * poll the oldest in-flight PBO with a zero-timeout `glClientWaitSync`; if it
      completed, copy it into a free ring slot with `glGetBufferSubData` and
-     publish that slot (otherwise queue a duplicate marker),
+     publish that slot (otherwise increment the coalesced duplicate counter),
    * render `PlayLayer` into the FBO (a queue slot is reserved only when a
      completed PBO is copied),
    * `glReadPixels(..., GL_RGBA, GL_UNSIGNED_BYTE, nullptr)` with the next PBO
@@ -131,11 +131,21 @@ still unsupported.
    The **Async PBO Readback** setting (`use-pbo`, default on) selects this path.
    With it off, or if pack-buffer setup fails, step 4 uses the synchronous
    `glReadPixels(..., slot)` path unchanged.
-5. If every slot is still owned by the worker, the producer queues a tiny duplicate marker instead of capturing; the worker re-sends its latest frame from a dedicated swapped buffer with the next index. That buffer lets the worker release the ring slot immediately, so depth 1 still captures new frames whenever the worker catches up. A PBO frame that is not ready by the next tick also becomes a duplicate marker. Discards invalidate queued frames, the remembered frame, and any in-flight PBOs with a generation counter.
+5. If every slot is still owned by the worker, the producer increments a
+   coalesced pending-duplicate counter instead of capturing; the worker always
+   sends published real frames first and only re-sends its latest frame from a
+   dedicated swapped buffer when no real frame is ready. That buffer lets the
+   worker release the ring slot immediately, so depth 1 still captures new
+   frames whenever the worker catches up. A PBO frame that is not ready by the
+   next tick also increments the counter. Because duplicates are a counter
+   rather than FIFO messages, a stalled worker can no longer starve fresh
+   captures behind a backlog of duplicate markers. Discards clear queued
+   frames, the pending counter, and the remembered frame, and invalidate
+   in-flight PBOs with a generation counter.
 6. The video and audio workers own separate sockets; no ffmpeg code runs in the game process. PCM is streamed continuously with a monotonic sample index instead of being paced by video frame index, so stalls cannot cause silence padding or dropped samples after capture begins. The helper writes each contiguous chunk to `/dev/shm` and muxes by sample timing without `-shortest`. Geode logs a final `Frame handoff: sent ...` line with frame and audio counters.
 7. `LevelInfoLayer`'s small top-left **REC** button sets a pending flag then calls vanilla `onPlay()`. `PlayLayer::onEnterTransitionDidFinish()` consumes it and calls `startRecording()`, with a `GJBaseGameLayer::update()` fallback in case the scene hook runs before `PlayLayer::get()` is set. The keybind instead resets `PlayLayer` to the start then records; pressing it again stops and finalizes the session.
 8. `destroyPlayer()`/`loadFromCheckpoint()` mark a death; the following `resetLevel()` resets capture timers, requests a PCM ring clear, and asks both workers to discard the failed attempt. A shared generation is sent in the video reset payload and in the audio reset marker; the helper drops stale samples, clears its RAM buffers, restarts ffmpeg, and resumes frame/sample index 0.
-9. On stop, the recorder flushes the last in-flight PBO (bounded 100 ms) while the session is still `Recording`, then the video worker drains published frames and sends the final-frame marker while the audio worker drains the DSP tail and sends the audio final marker. The helper waits for both, finishes video encoding, muxes FLAC in `/dev/shm`, copies the MP4 to storage, then returns the actual final path for the in-game notice.
+9. On stop, the recorder flushes the last in-flight PBO (bounded 100 ms) while the session is still `Recording`, then the video worker drains published frames and any coalesced pending duplicates and sends the final-frame marker while the audio worker drains the DSP tail and sends the audio final marker. The helper waits for both, finishes video encoding, muxes FLAC in `/dev/shm`, copies the MP4 to storage, then returns the actual final path for the in-game notice.
 10. When `levelComplete()` fires, `endscreen-seconds` acts as a minimum delay. With **Wait for Music End** enabled (default), `GJBaseGameLayer::update()` polls `FMODAudioEngine::m_backgroundMusicChannel->isPlaying()` and only stops once that channel group is no longer playing. With it disabled, recording stops as soon as the delay expires. If the engine or channel group is unavailable, the mod logs one warning and falls back to the fixed delay. There is no timeout: an endless music channel keeps recording until the keybind stops it.
 
 ## Frame timing

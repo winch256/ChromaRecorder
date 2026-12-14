@@ -1,8 +1,10 @@
 # 4K60 Recording Performance Plan (Tier 1 + Tier 2)
 
 Status: Step 1.0 baseline complete (see `docs/BASELINE.md`); Step 1.1
-helper pipe enlargement complete 2026-12-13 (see the Step 1.1 result).
-Steps 1.2+ and Tier 2 not started. Written 2026-12-13 from the 1080p-vs-4K
+helper pipe enlargement complete 2026-12-13 (see the Step 1.1 result);
+Step 1.2 duplicate coalescing code complete 2026-12-13 (see the Step 1.2
+result; manual Step 1.4 DEGAUSS gates still pending). Step 1.3+ and Tier 2
+not started. Written 2026-12-13 from the 1080p-vs-4K
 DEGAUSS log investigation (Geode logs `Geode 2026-12-13 12.31.37.log` =
 1080p, `Geode 2026-12-13 12.33.34.log` = 4K). Simplified: helper
 reader/writer threading (the former Step 1.1) has been removed from this
@@ -273,6 +275,20 @@ capture, counting it in `dropped`. The helper only sees sent indices, so
 an unsent eviction is protocol-safe; but it changes the meaning of the
 `dropped 0` invariant the test docs assert, so treat as a separate
 decision with doc updates (`docs/TESTING.md`, `docs/PLAYTEST.md`).
+
+**Result (2026-12-13): code complete; manual performance gates pending.**
+`FrameQueue` now keeps a mutex-guarded `m_pendingDuplicates` counter instead of
+pushing `kDuplicate` messages into the ready FIFO. `reserve()` on a full queue
+and `publishDuplicate()` increment it; `waitAsync()` still checks discard
+first, then returns any ready real frame, then one coalesced duplicate, then
+`Stop`. `stop()` therefore drains real frames and the counter before the
+worker exits (so `sent`/FINAL counts stay consistent), and `requestDiscard()`
+clears the counter with the queued frames and remembered last frame. The
+producer-side `duplicated` stat is unchanged. `docs/ARCHITECTURE.md` step 5
+documents the new queue semantics; no TESTING.md invariant changed (`dropped 0`
+still expected). Verification so far: `./container/build-mod.sh` builds clean;
+`./scripts/run-helper-tests.sh` **16 pass / 0 fail** (helper untouched). The
+4K60 DEGAUSS comparison for Step 1.4 gates 3–4 has not been run yet.
 
 ### Step 1.3 — Depth knobs (measure, don't guess)
 
