@@ -6,8 +6,11 @@ Step 1.2 duplicate coalescing was implemented in `3a46c4d` and reverted
 2026-12-14 after DEGAUSS evidence showed it breaks CFR pacing (see the
 Step 1.2 result); Step 1.3 depth knobs complete 2026-12-14 (queue-depth
 default 3 → 8, PBO ring 3 → 5, on the post-1.1 DEGAUSS evidence; see the
-Step 1.3 result). Step 1.4 gates and Tier 2 not started; sparse
-tick-indexed CFR is an optional Tier 2 refinement (Step 2.7). Written 2026-12-13 from
+Step 1.3 result). Step 1.4 host-side gates run 2026-12-14 (helper tests,
+throughput, targeted playtests; see the Step 1.4 result) — its manual DEGAUSS
+4K60 gate is still pending a user take, so Tier 1 is not yet closed; Tier 2
+not started; sparse tick-indexed CFR is an optional Tier 2 refinement
+(Step 2.7). Written 2026-12-13 from
 the 1080p-vs-4K DEGAUSS log investigation (Geode logs
 `Geode 2026-12-13 12.31.37.log` = 1080p,
 `Geode 2026-12-13 12.33.34.log` = 4K). Simplified: helper reader/writer
@@ -353,6 +356,53 @@ sustain 60 unique fps, and pacing correctness outranks captured count.
 Expected outcome: the larger pipe gives a modest throughput gain while
 FIFO duplicates keep CFR pacing correct. Proceed to Tier 2 for the
 headroom needed for reliable 4K60 unique capture.
+
+**Result (2026-12-14, host-side gates; manual gate 3 still pending):**
+gates 1, 2, and the automated equivalents of gate 4 pass on commit
+`9c3a4dd`; gate 3 (manual DEGAUSS 4K60) has not been run yet, so Tier 1
+is **not** closed by this result.
+
+1. `./scripts/run-helper-tests.sh`: **16 pass / 0 fail** on the host and
+   **16 pass / 0 fail** with `USE_FLATPAK=1` (same pass set as Step 1.0,
+   including reset, abort, drop-without-final, hung-client, and
+   count-mismatch cases). `./scripts/run-async-ipc-test.sh`:
+   `async IPC wrapper test: ok`. No `/dev/shm/vaapi-recorder-*`
+   leftovers after either run.
+2. Prebuilt-frame throughput vs the real helper (`--flatpak`, 240 frames,
+   3840×2160 RGBA, CQP 20): **47.53 / 46.45 / 45.50 fps, median 46.45 fps**
+   — inside this tier's expected 45–55 fps range, +17% vs the Step 1.0
+   baseline median of 39.75 fps and −2.6% vs the Step 1.1 median of
+   47.67 fps (load average was ~5–6 during these runs vs ~2–4 for the
+   baseline; the helper log confirms `ffmpeg pipe size = 1048576
+   bytes`). All three runs `ok=True`, 240 frames, ffmpeg exit 0.
+3. **Pending user test:** manual DEGAUSS 4K60 with timing on at the
+   Step 1.3 defaults (queue depth 8, PBO ring 5), then `mpdecimate` /
+   `freezedetect` on the output (commands in `docs/BASELINE.md`). A
+   release build of `9c3a4dd` is installed in the `Geometry-Dash` bottle
+   for this take; its packaged `mod.json` carries `frame-queue-depth`
+   default 8 and the take's log should show `frame queue 8` and
+   `pboCount=5`. Criteria are as in gate 3 above: `dropped 0`,
+   `mpdecimate` distinct ≈ `captured`, and no sped-up-early /
+   frozen-tail pacing. `captured` in the tens/low hundreds at RGBA
+   sizes is acceptable here.
+4. Automated equivalents of the regression paths pass in the dedicated
+   playtest bottle at 1080p (playtest build, then the release build was
+   restored and reinstalled): `flat-audio` (444 frames, AV1+FLAC,
+   `dropped 0`, `duplicated 0`), `pbo-readback` (`pboCount=5`, clean
+   handoff), `queue-depth-8` (`frame queue 8`, clean handoff),
+   `death-discard` (1 discard, 137 frames dropped, valid 30-frame final
+   MP4), `quit-abort` (outcome `quit`, no artifacts), and
+   `abort-mid-recording` (outcome `aborted`, no artifacts). These cover
+   the discard/cancel/quit *paths*; the manual DEGAUSS 1080p quality
+   comparison and subjective pacing/audio checks in the gate-3 take
+   remain part of the pending manual pass.
+5. Docs: `docs/ARCHITECTURE.md` now states the FIFO ordering invariant
+   explicitly (duplicate holds are never overtaken by later real
+   frames); `docs/TESTING.md` throughput expectation updated to the
+   post-1.1 range and its frame-queue section gained the pacing check.
+   No other asserted invariant changed in Tier 1 (helper pipe size is
+   internal best-effort; queue/PBO depths were already updated in
+   Step 1.3).
 
 ---
 

@@ -103,10 +103,11 @@ header/payload writes as the mod, and reports the helper's own `receive=` rate:
 ./scripts/helper-throughput.py --pattern zero                # host ffmpeg
 ```
 
-Expected on the baseline machine: `ok=True`, 4K receive ~39–41 fps (Flatpak
-sandbox and host ffmpeg are within run-to-run spread), 1080p ~185–200 fps.
-Run several times and compare medians; synthetic content is a pipeline ceiling,
-not a DEGAUSS measurement. Artifacts are kept under
+Expected on the baseline machine: `ok=True`, 4K receive ~45–48 fps after the
+Step 1.1 pipe enlargement (Step 1.4 median 46.45 fps, inside the expected
+45–55 fps range; the pre-1.1 baseline was ~39–41 fps, see `docs/BASELINE.md`),
+1080p ~185–200 fps. Run several times and compare medians; synthetic content
+is a pipeline ceiling, not a DEGAUSS measurement. Artifacts are kept under
 `<bottle>/drive_c/vaapi-recorder-throughput/`.
 
 The baseline of record, including the measured in-game rows and the full
@@ -309,6 +310,7 @@ the resulting video for orientation and shader/visual regressions.
 * To force backpressure, set `Frame Queue Depth` to 1 and record at 1080p/60. Gameplay should remain responsive; video `duplicated` should be greater than zero when the worker falls behind, but the audio `sent` count should still track `produced` and the final audio must not skip.
 * Confirm audio `dropped 0` during normal play. The audio worker drains continuously, so a slow video pipe must not cause silence padding or lost samples.
 * After a death/respawn, confirm video `dropped` increases only for stale frames, the audio generation resets, and the final video/audio still contains only the surviving attempt.
+* Pacing check (the reverted Step 1.2 failure mode): at 4K with the queue full, distinct frames must stay spread over the whole take at the correct speed relative to audio — not compressed into the first part of the file with a frozen tail at EOF. Verify with `mpdecimate` (distinct frames ≈ `captured`) and, if playback timing looks wrong, `freezedetect` (freeze segments should not fill the tail; see the probe commands in `docs/BASELINE.md`). Duplicate holds keep tick order in the queue FIFO; a real frame must never overtake a pending duplicate.
 
 ## 6. Regression / compatibility
 
