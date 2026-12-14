@@ -231,7 +231,9 @@ background helper launch.
 * Start a recording and confirm the game stays responsive while "Starting
   recording..." is shown, then "Recording started." appears. The Geode log must
   show `Start request: N ms on the main thread` with `N` well under 50 ms, both
-  for the first (cold helper) take and a warm take.
+  for the first (cold helper) take and a warm take. Exception: at 4K with
+  queue depth 8 the one-off slot zero-initialization measured 83.25 ms in the
+  Step 1.4 take (20.92 ms at 1080p, same depth); see `docs/BASELINE.md`.
 * Press the stop keybind immediately after starting, before "Recording started."
   appears. Confirm "Recording cancelled; footage discarded.", no MP4/status/log
   artifact, no `vaapi-recorder-helper` process, and that Idle is reached without

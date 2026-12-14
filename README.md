@@ -2,7 +2,7 @@
 
 Standalone Geometry Dash recording mod for Linux/Wine/Bottles with a native AV1 VAAPI hardware-encoding helper.
 
-**Status:** v0.9.1, protocol v9. The helper hardening (commit semantics/watchdog), async session start, PBO async readback, and Phases 1–6 (portable paths/packaging through coroutine-based IPC and small code/metadata polish) are complete. 4K60 Tier 1 Steps 1.0–1.3 are complete (baseline, 1 MiB helper pipe, FIFO-duplicate revert, queue/PBO depth defaults raised to 8/5); Step 1.4 host-side gates pass (helper tests, 4K throughput median 46.45 fps, targeted playtests) with its manual DEGAUSS 4K60 gate still pending, and Tier 2 remains. Audio-first AV1+FLAC recording works through Wine; deterministic in-game playtests cover the main matrix, with manual visual/audio feel checks still useful.
+**Status:** v0.9.1, protocol v9. The helper hardening (commit semantics/watchdog), async session start, PBO async readback, and Phases 1–6 (portable paths/packaging through coroutine-based IPC and small code/metadata polish) are complete. 4K60 Tier 1 Steps 1.0–1.3 are complete (baseline, 1 MiB helper pipe, FIFO-duplicate revert, queue/PBO depth defaults raised to 8/5); Step 1.4 gates are complete (helper tests, 4K throughput median 46.45 fps, targeted playtests, and manual DEGAUSS takes: 4K captured 203 distinct-paced frames vs 84 pre-1.3, 1080p unchanged), so Tier 1 is closed and Tier 2 remains. Audio-first AV1+FLAC recording works through Wine; deterministic in-game playtests cover the main matrix, with manual visual/audio feel checks still useful.
 
 ## Quick start
 

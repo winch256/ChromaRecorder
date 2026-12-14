@@ -8,7 +8,9 @@ Status: **Step 1.0 baseline captured 2026-12-13** at commit `8291522`
 > 2026-12-13. The measurements below remain the pre-change reference; the
 > post-change 4K throughput result is recorded in the Step 1.1 result in
 > `docs/4K60-PERFORMANCE-PLAN.md`. A post-1.1/pre-1.3 confirmation take
-> recorded 2026-12-14 is in the next section.
+> recorded 2026-12-14 is in the next section, and the post-1.3 manual
+> takes for the Step 1.4 gates (same day) are in the section after it.
+> Tier 1 closed with those takes; see the Step 1.4 result in the plan.
 
 ## Environment
 
@@ -196,6 +198,80 @@ p50 identical at 20.479 ms) — the Step 1.1 pipe gain, with queue-full
 still dominating: 2,527 ready PBOs but only 146 copies and 0 copy
 failures, so 2,381 ready frames (94% of ready) were dropped because no
 queue slot was free.
+
+### Post-1.3 takes for the Step 1.4 gates (2026-12-14)
+
+Recorded on `9c3a4dd` with the Step 1.3 defaults (frame queue 8, PBO ring
+5), AV1 CQP 20, `async_depth 4`, `b_depth 1`, GOP 120, tiles 0x0, Log
+Timing Stats on. Two sessions back to back: 4K first
+(`Geode 2026-12-14 18.26.45.log`, `DEGAUSS_145646271.mp4`), then 1080p
+(`Geode 2026-12-14 18.28.55.log`, `DEGAUSS_145646271_2.mp4` — the `_2`
+suffix because the base name was taken by the 4K file). Both takes had a
+death/respawn discard early on (4K at 18:27:34, 1080p at 18:29:16), so
+the duplicated and PBO counters span both attempts while `sent` and
+`captured` describe the live attempt, as in the earlier tables. Both
+files finalized `ok=true` with matching audio/video durations.
+
+| | 4K post-1.3 (Step 1.4) | 4K post-1.1, pre-1.3 | 1080p post-1.3 (Step 1.4) | 1080p baseline |
+|---|---|---|---|---|
+| Sent frames | 2923 | 2923 | 2923 | 2923 |
+| Captured | **203** | 84 | 2922 | 2922 |
+| Duplicated | 2972 | 3197 | 1 | 1 |
+| Dropped | 0 | 0 | 0 | 0 |
+| PBO polls / ready / not-ready | 3309 / 2802 / 507 | 3343 / 2527 / 816 | 3343 / 3340 / 3 | 2922 / 2920 / 2 |
+| PBO issues / copies | 2812 / **337** | 2533 / 146 | 3343 / 3340 | 2922 / 2920 |
+| PBO no-free-buffer | **497** | 810 | 0 | 0 |
+| `video send` p50/p95 | 20.479 / 26.623 ms | 20.479 / 26.623 ms | 1.279 / 2.047 ms | 1.407 / 2.303 ms |
+| `pbo copy` p50/p95 | 2.303 / 5.119 ms | 2.559 / 5.119 ms | 0.703 / 0.767 ms | 0.703 / 0.831 ms |
+| `Start request` | 83.25 ms | — | 20.92 ms | — |
+| Video bitrate | **10.21 Mbps** | 5.98 Mbps | 36.56 Mbps | 36.54 Mbps |
+| `mpdecimate` distinct frames | **200** | 82 | 2919 | 2906 |
+| File size | 70,203,241 B | 44,463,376 B | 230,679,142 B | 230,537,056 B |
+
+Exact lines (4K):
+
+```text
+Frame handoff: sent 2923 (captured 203, duplicated 2972, dropped 0); audio: 44100 Hz/2 ch, sent 2153984 samples, produced 2485760, consumed 2485760, ring peak 45568, dropped 0
+PBO readback: polls 3309, ready 2802, not-ready 507, issues 2812, copies 337, copy failures 0, no free buffer 497
+Timing ms: frame p50/p95/p99 0.575/3.071/5.119 (max 11.263, n=3309); other stages p50/p95: reserve 0.002/0.004, render 0.447/1.151, readback 0.025/0.071, pbo copy 2.303/5.119, publish 0.002/0.004, video send 20.479/26.623, audio send 0.119/0.383
+```
+
+Exact lines (1080p):
+
+```text
+Frame handoff: sent 2923 (captured 2922, duplicated 1, dropped 0); audio: 44100 Hz/2 ch, sent 2147840 samples, produced 2503680, consumed 2503680, ring peak 45568, dropped 0
+PBO readback: polls 3343, ready 3340, not-ready 3, issues 3343, copies 3340, copy failures 0, no free buffer 0
+Timing ms: frame p50/p95/p99 0.959/1.407/1.919 (max 3.071, n=3343); other stages p50/p95: reserve 0.001/0.001, render 0.207/0.575, readback 0.035/0.059, pbo copy 0.703/0.767, publish 0.008/0.010, video send 1.279/2.047, audio send 0.095/0.239
+```
+
+Both logs show `frame queue 8` in the `Recording requested` line and
+`pboCount=5` in the `PBO setup:` line, confirming the Step 1.3 defaults
+took effect. The 4K `Start request: 83.25 ms` is the one-off queue-slot
+zero-initialization at depth 8 (266 MB) that Step 1.3 flagged to watch;
+the 1080p take at the same depth measured 20.92 ms.
+
+Gate readings:
+
+- **4K pacing is correct, not the Step 1.2 failure mode.** `mpdecimate`
+  kept 200 frames, 98.5% of the 203 captured. Distinct-frame timestamps
+  (`mpdecimate,showinfo`) are spread over the whole file — per-10 s
+  buckets 134 / 27 / 18 / 12 / 9, max gap 1.75 s (at 41.75 s), last
+  distinct frame at 48.40 s with only a 0.317 s tail hold — and a
+  default-settings `freezedetect` pass (2 s minimum) found no freeze of
+  2 s or longer. Distinct frames become sparser later in the take, but
+  new frames keep arriving to EOF at their correct CFR times: the take
+  is starved, not retimed. (The reverted Step 1.2 mode compressed
+  gameplay into the first ~39 s with a frozen final frame to EOF.)
+- **4K gain vs pre-1.3:** captured +142% (203 vs 84), distinct +144%
+  (200 vs 82), video bitrate +71% (10.21 vs 5.98 Mbps), PBO copies
+  +131% (337 vs 146), `no free buffer` −39% (497 vs 810). The Step 1.3
+  FIFO simulation predicted ~200 captured at depth 8; the take measured
+  203. `video send` p50 is unchanged at 20.479 ms, as expected — Step 1.3
+  changed buffering in the mod, not the helper path.
+- **1080p regression is clean:** captured/duplicated identical to the
+  baseline (2922/1), bitrate +0.06% (36.56 vs 36.54 Mbps), `video send`
+  p50 slightly better (1.279 vs 1.407 ms), `mpdecimate` 2919 distinct
+  (99.9% of captured).
 
 ## Throughput baseline (prebuilt-frame sender)
 

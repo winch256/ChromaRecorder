@@ -6,11 +6,11 @@ Step 1.2 duplicate coalescing was implemented in `3a46c4d` and reverted
 2026-12-14 after DEGAUSS evidence showed it breaks CFR pacing (see the
 Step 1.2 result); Step 1.3 depth knobs complete 2026-12-14 (queue-depth
 default 3 → 8, PBO ring 3 → 5, on the post-1.1 DEGAUSS evidence; see the
-Step 1.3 result). Step 1.4 host-side gates run 2026-12-14 (helper tests,
-throughput, targeted playtests; see the Step 1.4 result) — its manual DEGAUSS
-4K60 gate is still pending a user take, so Tier 1 is not yet closed; Tier 2
-not started; sparse tick-indexed CFR is an optional Tier 2 refinement
-(Step 2.7). Written 2026-12-13 from
+Step 1.3 result). Step 1.4 mitigation gates complete 2026-12-14 (host-side
+gates plus the manual DEGAUSS 4K60/1080p takes; see the Step 1.4 result) —
+Tier 1 is closed as a mitigation tier and Tier 2 is next; sparse
+tick-indexed CFR is an optional Tier 2 refinement (Step 2.7).
+Written 2026-12-13 from
 the 1080p-vs-4K DEGAUSS log investigation (Geode logs
 `Geode 2026-12-13 12.31.37.log` = 1080p,
 `Geode 2026-12-13 12.33.34.log` = 4K). Simplified: helper reader/writer
@@ -357,10 +357,11 @@ Expected outcome: the larger pipe gives a modest throughput gain while
 FIFO duplicates keep CFR pacing correct. Proceed to Tier 2 for the
 headroom needed for reliable 4K60 unique capture.
 
-**Result (2026-12-14, host-side gates; manual gate 3 still pending):**
-gates 1, 2, and the automated equivalents of gate 4 pass on commit
-`9c3a4dd`; gate 3 (manual DEGAUSS 4K60) has not been run yet, so Tier 1
-is **not** closed by this result.
+**Result (2026-12-14): complete — Tier 1 closed as a mitigation tier.**
+Gates 1 and 2 and the automated equivalents of gate 4 ran on commit
+`9c3a4dd`; the manual gate 3 take and the manual 1080p regression were
+recorded the same day (full lines and probes in the post-1.3 section of
+`docs/BASELINE.md`).
 
 1. `./scripts/run-helper-tests.sh`: **16 pass / 0 fail** on the host and
    **16 pass / 0 fail** with `USE_FLATPAK=1` (same pass set as Step 1.0,
@@ -375,16 +376,21 @@ is **not** closed by this result.
    47.67 fps (load average was ~5–6 during these runs vs ~2–4 for the
    baseline; the helper log confirms `ffmpeg pipe size = 1048576
    bytes`). All three runs `ok=True`, 240 frames, ffmpeg exit 0.
-3. **Pending user test:** manual DEGAUSS 4K60 with timing on at the
-   Step 1.3 defaults (queue depth 8, PBO ring 5), then `mpdecimate` /
-   `freezedetect` on the output (commands in `docs/BASELINE.md`). A
-   release build of `9c3a4dd` is installed in the `Geometry-Dash` bottle
-   for this take; its packaged `mod.json` carries `frame-queue-depth`
-   default 8 and the take's log should show `frame queue 8` and
-   `pboCount=5`. Criteria are as in gate 3 above: `dropped 0`,
-   `mpdecimate` distinct ≈ `captured`, and no sped-up-early /
-   frozen-tail pacing. `captured` in the tens/low hundreds at RGBA
-   sizes is acceptable here.
+3. Manual DEGAUSS 4K60 at the Step 1.3 defaults: **pass.** The log
+   shows `frame queue 8` and `pboCount=5`; `sent 2923 (captured 203,
+   duplicated 2972, dropped 0)` for the live attempt (a death discard
+   early in the take means the duplicated/PBO counters span both
+   attempts, as in earlier tables). `mpdecimate` kept **200** distinct
+   frames, 98.5% of captured. Distinct-frame timestamps are spread over
+   the whole file (last distinct frame at 48.40 s, 0.317 s tail hold; no
+   freeze ≥2 s), so pacing is correct — starved, not retimed, and not
+   the Step 1.2 compressed-early/frozen-tail mode. Captured rose from 84
+   (pre-1.3) to **203 (+142%)**, distinct frames from 82 to 200, video
+   bitrate from 5.98 to 10.21 Mbps, and `no free buffer` fell from 810 to
+   497; the Step 1.3 simulation predicted ~200 captured at depth 8. One
+   cost to note: `Start request: 83.25 ms` — the one-off depth-8 slot
+   zero-initialization flagged in Step 1.3 (1080p at the same depth
+   measured 20.92 ms).
 4. Automated equivalents of the regression paths pass in the dedicated
    playtest bottle at 1080p (playtest build, then the release build was
    restored and reinstalled): `flat-audio` (444 frames, AV1+FLAC,
@@ -393,13 +399,17 @@ is **not** closed by this result.
    `death-discard` (1 discard, 137 frames dropped, valid 30-frame final
    MP4), `quit-abort` (outcome `quit`, no artifacts), and
    `abort-mid-recording` (outcome `aborted`, no artifacts). These cover
-   the discard/cancel/quit *paths*; the manual DEGAUSS 1080p quality
-   comparison and subjective pacing/audio checks in the gate-3 take
-   remain part of the pending manual pass.
+   the discard/cancel/quit *paths*. The manual DEGAUSS 1080p regression
+   also ran the same day: captured 2922 / duplicated 1 / dropped 0
+   (identical to baseline), video bitrate 36.56 vs 36.54 Mbps baseline
+   (+0.06%), `video send` p50 1.279 ms, `mpdecimate` 2919 distinct — and
+   that take itself exercised a real death/respawn discard, finalizing
+   as a valid `_2.mp4`.
 5. Docs: `docs/ARCHITECTURE.md` now states the FIFO ordering invariant
    explicitly (duplicate holds are never overtaken by later real
    frames); `docs/TESTING.md` throughput expectation updated to the
-   post-1.1 range and its frame-queue section gained the pacing check.
+   post-1.1 range, its frame-queue section gained the pacing check, and
+   its start-request bullet now notes the measured 4K/depth-8 exception.
    No other asserted invariant changed in Tier 1 (helper pipe size is
    internal best-effort; queue/PBO depths were already updated in
    Step 1.3).
@@ -632,7 +642,7 @@ synthesis, FINAL total), `scripts/helper-selftest.py` /
 
 Recommended order: **Step 1.0 baseline (complete) → Step 1.1 (complete) →
 Step 1.2 revert (complete) → Step 1.3 depth knobs (complete: defaults
-8/5 on DEGAUSS evidence) → Step 1.4 gates → Tier 2
+8/5 on DEGAUSS evidence) → Step 1.4 gates (complete) → Tier 2
 (2.1–2.6) → final 4K60 gates**, with Step 2.7 sparse tick-indexed CFR as
 an optional refinement if NV12 duplicates remain frequent. Helper
 reader/writer threading
