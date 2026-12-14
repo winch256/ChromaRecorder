@@ -2,14 +2,16 @@
 
 Status: Step 1.0 baseline complete (see `docs/BASELINE.md`); Step 1.1
 helper pipe enlargement complete 2026-12-13 (see the Step 1.1 result);
-Step 1.2 duplicate coalescing code complete 2026-12-13 (see the Step 1.2
-result; manual Step 1.4 DEGAUSS gates still pending). Step 1.3+ and Tier 2
-not started. Written 2026-12-13 from the 1080p-vs-4K
-DEGAUSS log investigation (Geode logs `Geode 2026-12-13 12.31.37.log` =
-1080p, `Geode 2026-12-13 12.33.34.log` = 4K). Simplified: helper
-reader/writer threading (the former Step 1.1) has been removed from this
-plan; it is deferred unless post-Tier-2 measurements show the helper remains
-the bottleneck at NV12 frame sizes.
+Step 1.2 duplicate coalescing was implemented in `3a46c4d` and reverted
+2026-12-14 after DEGAUSS evidence showed it breaks CFR pacing (see the
+Step 1.2 result). Steps 1.3+ and Tier 2 not started; sparse tick-indexed
+CFR is an optional Tier 2 refinement (Step 2.7). Written 2026-12-13 from
+the 1080p-vs-4K DEGAUSS log investigation (Geode logs
+`Geode 2026-12-13 12.31.37.log` = 1080p,
+`Geode 2026-12-13 12.33.34.log` = 4K). Simplified: helper reader/writer
+threading (the former Step 1.1) has been removed from this plan; it is
+deferred unless post-Tier-2 measurements show the helper remains the
+bottleneck at NV12 frame sizes.
 
 This document is written so a reader with no prior context can implement,
 test, and validate both tiers. Read sections 1–3 first; each tier then has
@@ -110,7 +112,12 @@ only `captured` is reset by `discardFrames()`.)
    slots stay occupied by unsent real frames, so `captureFrame()` drops
    freshly-ready PBOs (`2506 ready → 131 copies`). This converts a modest
    throughput shortfall (~50 fps worker) into near-total starvation
-   (~1.5 unique fps).
+   (~1.5 unique fps). FIFO order is nevertheless a correctness invariant
+   in CFR mode: a duplicate marker is the hold for its tick. The Step 1.2
+   counter that prioritized real frames over pending duplicates was
+   reverted after it compressed gameplay and dumped the deferred holds at
+   EOF (see the Step 1.2 result); any future sparse scheme must carry tick
+   position (optional Step 2.7), not just a counter.
 3. **Small pipe.** ffmpeg's stdin pipe defaults to 64 KiB; a 33 MB frame
    is ~500 reader/writer wakeups. Measured +40% pipe throughput at the
    1 MiB maximum.
@@ -173,9 +180,10 @@ tests (note the caveat in 3.2).
 No pixel-format, protocol, encoder, or helper receive-loop threading
 changes. Tier 1 intentionally does not add helper reader/writer threads;
 the main 4K60 fix is Tier 2's smaller NV12 frames. This tier consists of
-a best-effort ffmpeg pipe enlargement in the helper and duplicate
-coalescing in the mod. These changes reduce starvation and smooth the
-handoff, but by themselves are not expected to guarantee 4K60.
+a best-effort ffmpeg pipe enlargement in the helper. Duplicate
+coalescing in the mod was tried as Step 1.2 and reverted because it broke
+CFR pacing; FIFO duplicate markers remain the correctness baseline. The
+pipe enlargement alone is not expected to guarantee 4K60.
 
 ### Step 1.0 — Baseline first (do not skip)
 
@@ -224,71 +232,31 @@ clean; `./scripts/run-helper-tests.sh` **16 pass / 0 fail** (same pass
 set); 4K prebuilt-frame receive (240 frames, 3840x2160 RGBA) **48.58 /
 47.67 / 47.45 fps, median 47.67 fps** against the Step 1.0 baseline median
 of 39.75 fps (+20%), inside this tier's expected 45–55 fps range. The
-manual DEGAUSS check remains part of the Step 1.4 gates after Step 1.2.
+manual DEGAUSS check remains part of the Step 1.4 gates.
 
-### Step 1.2 — Mod: stop duplicate markers starving real frames
+### Step 1.2 — Duplicate coalescing (implemented, then reverted)
 
-Files: `mod/src/recorder.hpp` (`FrameQueue`), `mod/src/recorder.cpp`
-(`FrameQueue::*`, `Recorder::runVideoWorkerAsync`, `captureFrame`).
+**Status: reverted 2026-12-14.** Commit `3a46c4d` replaced FIFO duplicate
+messages with a mutex-guarded `m_pendingDuplicates` counter: `reserve()`
+on a full queue and `publishDuplicate()` incremented it, and
+`waitAsync()` drained any ready real frame before one coalesced
+duplicate. The experiment did raise DEGAUSS 4K captures (71 → 1998) and
+PBO copies (127 → 2472), but it broke CFR pacing. With `video send`
+p50/p95 at 20.479/26.623 ms (slower than the 16.67 ms slot), real frames
+captured >20 ms apart were sent back-to-back while duplicate holds
+accumulated; `freezedetect` on the output shows gameplay compressed into
+the first ~39.4s followed by a frozen final frame from 40.0s to EOF.
+Sent audio samples were unchanged, confirming a video-only time shift.
 
-Current behavior to change: `reserve()` on a full queue and
-`publishDuplicate()` push a `kDuplicate` message into the ready FIFO;
-the worker (`runVideoWorkerAsync`) pops FIFO and resends the retained
-last frame for each.
-
-New behavior:
-
-- Replace queued duplicate *messages* with a **pending-duplicate
-  counter** guarded by the existing queue mutex, e.g.
-  `uint64_t m_pendingDuplicates = 0;`.
-- `reserve()` when full: increment the counter, `notifyWaiters()`, return
-  `kDuplicate` (caller-visible contract unchanged).
-- `publishDuplicate()`: increment the counter instead of enqueueing.
-- Worker loop priority, evaluated under the lock each iteration:
-  1. discard handling (unchanged),
-  2. a real frame if `m_ready` is non-empty,
-  3. else one pending duplicate if counter > 0 (decrement, send retained
-     last frame with the next index — same wire behavior as today),
-  4. else(stop) / wait on `m_notify` (unchanged).
-- `stop()`: worker must drain ready frames **and** the pending counter
-  before exiting, so the final frame count sent over the wire matches
-  the count announced in FINAL (helper validates it,
-  `docs/PROTOCOL.md`).
-- `requestDiscard()`: reset counter to 0 together with the existing
-  `clearLocked()`/`m_hasLastFrame=false` reset; generation handling
-  unchanged (a duplicate is only ever sent when a last frame exists for
-  the current generation — keep today's
-  `message.duplicate && !queue.hasLastFrame()` guard equivalent).
-- Keep the `duplicated` stat incrementing where it does today (producer
-  side) so log lines stay comparable.
-
-Also in `captureFrame`'s PBO branch: when a PBO is ready but `reserve()`
-returns `kDuplicate`, the ready frame is dropped and counted as
-duplicated. With coalescing that drops less often (worker cycles fast on
-cheap counter duplicates), but the fundamental "all slots busy" case
-remains — that is expected; Step 1.3 covers absorbing it.
-
-*Optional, only if the Step 1.4 gates still fail:* drop-oldest slot
-recycling in `reserve()` — when full, evict the oldest *queued* (not yet
-sent) real frame back to the free list and hand its slot to the new
-capture, counting it in `dropped`. The helper only sees sent indices, so
-an unsent eviction is protocol-safe; but it changes the meaning of the
-`dropped 0` invariant the test docs assert, so treat as a separate
-decision with doc updates (`docs/TESTING.md`, `docs/PLAYTEST.md`).
-
-**Result (2026-12-13): code complete; manual performance gates pending.**
-`FrameQueue` now keeps a mutex-guarded `m_pendingDuplicates` counter instead of
-pushing `kDuplicate` messages into the ready FIFO. `reserve()` on a full queue
-and `publishDuplicate()` increment it; `waitAsync()` still checks discard
-first, then returns any ready real frame, then one coalesced duplicate, then
-`Stop`. `stop()` therefore drains real frames and the counter before the
-worker exits (so `sent`/FINAL counts stay consistent), and `requestDiscard()`
-clears the counter with the queued frames and remembered last frame. The
-producer-side `duplicated` stat is unchanged. `docs/ARCHITECTURE.md` step 5
-documents the new queue semantics; no TESTING.md invariant changed (`dropped 0`
-still expected). Verification so far: `./container/build-mod.sh` builds clean;
-`./scripts/run-helper-tests.sh` **16 pass / 0 fail** (helper untouched). The
-4K60 DEGAUSS comparison for Step 1.4 gates 3–4 has not been run yet.
+Resolution: restore the pre-`3a46c4d` FIFO semantics exactly.
+`reserve()` and `publishDuplicate()` enqueue `kDuplicate` markers in
+temporal order, and `waitAsync()` pops only the front of `m_ready`.
+Duplicate markers are tiny deque entries, and coalescing saved no wire
+bandwidth because the worker still resent duplicate pixels; its only
+effect was the invalid reordering. Do not reintroduce counter
+prioritization. Drop-oldest recycling is likewise only safe once frames
+carry explicit tick positions (optional Step 2.7); under FIFO duplicates
+it would recreate the same time shift.
 
 ### Step 1.3 — Depth knobs (measure, don't guess)
 
@@ -296,9 +264,9 @@ still expected). Verification so far: `./container/build-mod.sh` builds clean;
   (default 3, max 8; `mod/mod.json`, clamped in `buildRecorderSettings`).
   At 4K RGBA each slot is 33.2 MB of host RAM (266 MB at depth 8) — fine,
   but raise the *default* only if DEGAUSS 4K logs show queue-full drops
-  still dominating after duplicate coalescing (Step 1.2). Note the
-  setting text says "when full, the recorder sends duplicate frames" —
-  still true after Step 1.2.
+  still dominating with the restored FIFO duplicates (Step 1.2 revert).
+  Note the setting text says "when full, the recorder sends duplicate
+  frames" — still true.
 - PBO ring size is `RenderTexture::kPboCount = 3` (`recorder.cpp`) ×
   33.2 MB VRAM at 4K. Try 4–5 only with evidence of `pboNoFree`
   (`no free buffer`) dominating after the other steps; each extra PBO is
@@ -308,36 +276,33 @@ still expected). Verification so far: `./container/build-mod.sh` builds clean;
 
 Tier 1 is a mitigation tier, not the final 4K60 gate: without helper
 threading or NV12 transport, the ~41 fps RGBA helper baseline may improve
-only modestly. Do not block Tier 1 on reaching 60 fps; Tier 2 is the tier
-expected to sustain 60 unique fps.
+only modestly from the larger pipe, and with FIFO duplicates restored
+unique capture may remain sparse at 4K RGBA. Do not block Tier 1 on
+reaching 60 fps or on captured count; Tier 2 is the tier expected to
+sustain 60 unique fps, and pacing correctness outranks captured count.
 
 1. `./scripts/run-helper-tests.sh` fully passing (includes reset,
    abort, drop-without-final, hung-client, and count-mismatch cases).
-2. Prebuilt-frame sender vs real helper at 4K: record the receive rate
-   against the Step 1.0 baseline (~41 fps), with pipe-size improvement
-   reported separately. A result in roughly the 45–55 fps range is
-   acceptable for this intermediate tier; if it remains ~41 fps, Tier 1
-   is still complete as a mitigation provided gate 3 passes, but Tier 2
-   is then required for 60 fps.
+2. Prebuilt-frame sender vs real helper at 4K: Step 1.1 measured
+   47.67 fps median against the Step 1.0 baseline of 39.75 fps (+20%),
+   inside this tier's expected 45–55 fps range.
 3. Manual DEGAUSS 4K60 with timing on:
-   - `captured` rises from the baseline tens of frames to the same
-     order as the measured worker throughput (thousands of frames over
-     a full take) — i.e. duplicate markers no longer starve real frames;
-   - `mpdecimate` distinct frames ≈ `captured` (within a few percent);
    - `dropped 0` for the live attempt;
-   - `ffprobe` bitrate returns to the tens-of-Mbps range on a full,
-     mostly-unique take (compare 1080p's 36.5 Mbps).
-   `video send` p50 may remain in the teens of ms at RGBA sizes; that is
-   acceptable here and is measured again after Tier 2.
+   - `mpdecimate` distinct frames ≈ `captured` (within a few percent);
+   - playback is not sped up relative to audio (the Step 1.2 failure
+     mode: gameplay compressed early with a frozen tail at EOF).
+   `captured` may remain in the tens at RGBA sizes and `video send` p50
+   may remain in the teens of ms; both are acceptable here and are
+   measured again after Tier 2.
 4. Regression: DEGAUSS 1080p60 unchanged quality/timings; one
    death-discard recording (attempt reset mid-take produces a valid
    `_2.mp4`); one manual cancel and one quit-to-menu (abort path).
 5. Update `docs/ARCHITECTURE.md` (queue semantics) and
    `docs/TESTING.md` if any asserted invariant changed.
 
-Expected outcome: unique-frame rate tracks whatever the helper can
-sustain in RGBA mode, instead of collapsing to ~1.5 fps. Proceed to
-Tier 2 for the remaining headroom needed for reliable 4K60.
+Expected outcome: the larger pipe gives a modest throughput gain while
+FIFO duplicates keep CFR pacing correct. Proceed to Tier 2 for the
+headroom needed for reliable 4K60 unique capture.
 
 ---
 
@@ -350,8 +315,9 @@ Tier 2, frames on the wire shrink 33.2 MB → 12.4 MB at 4K
 ~200 fps. The helper's serialized read-then-write loop remains, but each
 serialized unit is 2.7× smaller; helper threading is intentionally not
 planned unless post-Tier-2 logs still show the helper as the bottleneck.
-Duplicate coalescing (Step 1.2) remains worthwhile in either order as a
-safety net for transient stalls.
+FIFO duplicate markers (restored by the Step 1.2 revert) remain the
+correctness baseline; sparse tick-indexed CFR is an optional Tier 2
+refinement (Step 2.7) if duplicate traffic remains frequent after NV12.
 
 ### Step 2.1 — Protocol: add an NV12 pixel-format flag
 
@@ -507,20 +473,72 @@ File: `helper/src/main.cpp` (`startEncoder`, receive loop).
 Rollback at any point: set `nv12-readback` off (both peers revert to the
 v9-compatible RGBA behavior within the same build), or revert the commit.
 
+### Step 2.7 (optional) — Sparse tick-indexed CFR transport
+
+Status: optional refinement, not required for Tier 2 NV12. Adopt only if,
+after NV12, logs still show frequent duplicates or duplicate-pixel socket
+traffic materially limiting unique capture. This is the correct form of
+the idea Step 1.2 got wrong: instead of deferring holds, carry each
+frame's tick so gaps are explicit and time cannot shift.
+
+Design:
+
+- **Mod tick assignment.** Maintain a monotonic capture tick per attempt
+  (reset on discard with the existing generation). Increment it once per
+  output slot tick, whether or not a real frame is captured for that
+  tick. Real `FrameQueue::Message`s carry their tick; duplicate ticks
+  enqueue no pixels (the producer still counts `duplicated`).
+- **Wire semantics.** Reuse `FrameHeader.index` as the capture tick
+  (rename in docs; wire layout unchanged). It may have gaps. Either fold
+  this into protocol v10 with the NV12 flag, or bump to v11 if NV12 has
+  already shipped. The worker sends only real frames, in tick order.
+- **Helper synthesis (CFR preserved).** Validate ticks are monotonic
+  within an attempt instead of `index == frameCount`. Keep the last
+  frame buffer and `nextTick`; for a gap (`tick > nextTick`), write the
+  last frame repeated `tick - nextTick` times to the ffmpeg pipe before
+  the current frame. Output slots written (`frameCount`) therefore
+  includes synthesized holds. The first real frame must be tick 0 (the
+  existing audio-gate alignment already starts the attempt there);
+  reject a nonzero first tick as a protocol error.
+- **FINAL total.** `FinishRequest.frames` becomes the attempt's total
+  output slots (next tick at stop), not the number of real frames sent.
+  The helper synthesizes any trailing holds up to that total before
+  closing the encoder, then validates audio samples as today.
+- **Discard/reset.** Encoder restart clears tick expectation, the last
+  frame, and the output-slot count together with today's RAM-attempt
+  reset; the mod resets its tick counter with the generation.
+- **Overload policy (optional part).** With ticks explicit, dropping the
+  *oldest queued* real frame when the queue is full is time-safe — its
+  tick becomes a synthesized hold — and keeps the newest picture. Prefer
+  that over dropping the newest ready PBO. Note this changes the
+  `dropped 0` invariant asserted in `docs/TESTING.md`/`docs/PLAYTEST.md`;
+  update those docs if adopted. The FIFO baseline (Steps 2.1–2.6) keeps
+  `dropped 0`.
+- **Why not true VFR.** The helper feeds ffmpeg raw frames over a pipe
+  (`-f rawvideo -framerate`), which cannot carry per-frame PTS. Helper-side
+  synthesis keeps the MP4 CFR and the existing mux path. True VFR would
+  need a timestamped muxer (e.g. an in-process libavformat helper) and is
+  deferred unless VFR output is explicitly wanted.
+
+Files: `shared/protocol.hpp` (v10/v11 semantics), `mod/src/recorder.cpp`
+/ `recorder.hpp` (tick assignment, queue messages), `mod/src/ipc.cpp`
+(index = tick), `helper/src/main.cpp` (monotonic validation, gap
+synthesis, FINAL total), `scripts/helper-selftest.py` /
+`scripts/helper-throughput.py` (gap/tick cases).
+
 ---
 
 ## 6. Sequencing, dependencies, and open decisions
 
 Recommended order: **Step 1.0 baseline (complete) → Step 1.1 (complete) →
-Step 1.2 → measure the Tier 1 mitigation → Tier 2 (2.1–2.6) → final 4K60
-gates**.
-Step 1.3 depth knobs are only for evidence-backed tuning. Tier 2 can
-land before the Tier 1 mitigations if preferred; duplicate coalescing
-(Step 1.2) remains worthwhile in either order as a safety net for
-transient stalls (e.g. keyframe bursts, other machine load). Helper
-reader/writer threading is excluded from this simplified plan and should
-only be reconsidered if post-Tier-2 measurements still finger the helper
-receive loop at NV12 sizes.
+Step 1.2 revert (complete) → optional Step 1.3 depth knobs → Tier 2
+(2.1–2.6) → final 4K60 gates**, with Step 2.7 sparse tick-indexed CFR as
+an optional refinement if NV12 duplicates remain frequent. Step 1.3
+depth knobs are only for evidence-backed tuning. Tier 2 can land before
+the remaining Tier 1 knobs if preferred. Helper reader/writer threading
+is excluded from this simplified plan and should only be reconsidered if
+post-Tier-2 measurements still finger the helper receive loop at NV12
+sizes.
 
 Open decisions for the implementer (defaults chosen above; revisit only
 with log evidence):
@@ -528,14 +546,19 @@ with log evidence):
 | Decision | Default in this plan | Revisit if |
 |---|---|---|
 | Helper reader/writer threading | Out (deferred) | Post-Tier-2 logs show helper receive bottleneck at 12.4 MB frames |
-| Drop-oldest slot recycling (1.2 optional) | Out | Coalescing still starves |
-| Default queue depth / PBO count (1.3) | 3 / 3 | Queue-full or `pboNoFree` dominates after Step 1.2 |
+| Sparse tick-indexed CFR (2.7 optional) | Optional Tier 2 refinement | NV12 FIFO duplicates remain frequent |
+| Drop-oldest slot recycling (2.7 optional) | Out for FIFO baseline | Only with explicit ticks (Step 2.7) |
+| Default queue depth / PBO count (1.3) | 3 / 3 | Queue-full or `pboNoFree` dominates in 4K logs |
 | Mod `SO_SNDBUF` (1.1 optional) | Skip | qsox exposes a clean handle |
 | NV12 setting default (2.2) | On, after 2.5 gate | Plane-level PSNR <45 dB |
 | GLSL version / texture formats (2.3) | `#version 120`, `GL_R8`/`GL_RG8` | Driver through Wine rejects |
 
 ## 7. Risks
 
+- **CFR order is an invariant.** Duplicate holds must keep tick order;
+  reordering them (the reverted Step 1.2 counter) silently retimes the
+  video. Any queue change must preserve FIFO order or carry explicit
+  ticks (Step 2.7).
 - **Helper serialization remains.** Without helper threading, the helper
   still reads each frame fully before writing it to ffmpeg. This is an
   accepted tradeoff of the simplified plan: Tier 2 shrinks each unit
@@ -556,10 +579,10 @@ with log evidence):
 
 | File | Tier | Change |
 |---|---|---|
-| `helper/src/main.cpp` | 1, 2 | Pipe size; NV12 size/args/validation (no receive-loop threading) |
-| `mod/src/recorder.hpp` | 1, 2 | `FrameQueue` counter; `RecorderSettings.useNv12` |
-| `mod/src/recorder.cpp` | 1, 2 | Duplicate coalescing; NV12 conversion + readback in `RenderTexture` |
-| `shared/protocol.hpp` | 2 | `FrameFlags::Nv12`, `kVersion` 10 |
+| `helper/src/main.cpp` | 1, 2 | Pipe size; NV12 size/args/validation (no receive-loop threading); optional 2.7 gap synthesis |
+| `mod/src/recorder.hpp` | 1, 2 | `FrameQueue` FIFO duplicate markers (Step 1.2 revert); `RecorderSettings.useNv12`; optional 2.7 tick fields |
+| `mod/src/recorder.cpp` | 1, 2 | FIFO duplicate semantics restored; NV12 conversion + readback in `RenderTexture`; optional 2.7 tick assignment |
+| `shared/protocol.hpp` | 2 | `FrameFlags::Nv12`, `kVersion` 10; optional 2.7 tick-index semantics |
 | `mod/src/main.cpp` | 2 | `nv12-readback` setting → handshake flag + frame size |
 | `mod/mod.json` | 2 | New setting definition |
 | `scripts/helper-selftest.py`, `scripts/run-helper-tests.sh` | 1, 2 | NV12 cases; (throughput tests need a prebuilt-frame sender, 3.2) |

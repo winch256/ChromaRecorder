@@ -72,10 +72,8 @@ struct RecorderSettings : StreamSettings {
 ///
 /// The game thread reserves a writable slot, fills it with glReadPixels, then
 /// publishes it. The IPC worker owns every published slot until it has been
-/// sent. If no slot is free, the producer increments a pending-duplicate counter
-/// instead of blocking, so a slow socket cannot stall the game thread. The
-/// counter is coalesced: the worker always drains real frames first and only
-/// resends the retained frame when no real frame is waiting.
+/// sent. If no slot is free, the producer enqueues a cheap duplicate marker
+/// instead of blocking, so a slow socket cannot stall the game thread.
 class FrameQueue {
 public:
     static constexpr size_t kDuplicate = std::numeric_limits<size_t>::max();
@@ -94,12 +92,11 @@ public:
     void stop();
 
     /// Reserves a writable slot. Returns false after stop(). When full,
-    /// sets slot to kDuplicate and increments the pending-duplicate counter.
+    /// sets slot to kDuplicate after queueing a duplicate marker.
     bool reserve(size_t& slot, uint64_t& generation);
     void publish(size_t slot, uint64_t generation);
-    /// Increments the pending-duplicate counter. Used by the PBO path when the
-    /// oldest readback has not completed and the last published frame should be
-    /// resent. The worker prioritizes real frames over these coalesced requests.
+    /// Queues a duplicate marker directly. Used by the PBO path when the oldest
+    /// readback has not completed and the last published frame should be resent.
     void publishDuplicate();
     void release(size_t slot);
 
@@ -127,10 +124,6 @@ private:
     std::deque<Message> m_ready;
     std::vector<uint8_t> m_lastFrame;
     bool m_hasLastFrame = false;
-    // Coalesced duplicate requests. A full queue or an in-flight PBO increments
-    // this instead of enqueueing a marker, so duplicate messages can never sit
-    // in front of real frames in the ready FIFO.
-    uint64_t m_pendingDuplicates = 0;
     std::mutex m_mutex;
     // Wakes waitAsync() without holding m_mutex. The coroutine rechecks the
     // queue under the lock after every wake.

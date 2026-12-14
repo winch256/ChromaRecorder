@@ -255,7 +255,6 @@ void FrameQueue::reset(size_t depth, size_t frameSize) {
         m_ready.clear();
         m_lastFrame.swap(lastFrame);
         m_hasLastFrame = false;
-        m_pendingDuplicates = 0;
         m_frameSize = frameSize;
         m_stopping = false;
     }
@@ -280,7 +279,7 @@ bool FrameQueue::reserve(size_t& slot, uint64_t& generation) {
 
         generation = m_generation.load(std::memory_order_acquire);
         if (m_free.empty()) {
-            ++m_pendingDuplicates;
+            m_ready.push_back({kDuplicate, true, generation});
             slot = kDuplicate;
             wake = true;
         } else {
@@ -312,7 +311,7 @@ void FrameQueue::publishDuplicate() {
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (m_stopping) return;
-        ++m_pendingDuplicates;
+        m_ready.push_back({kDuplicate, true, m_generation.load(std::memory_order_acquire)});
         wake = true;
     }
     if (wake) notifyWaiters();
@@ -334,15 +333,6 @@ arc::Future<FrameQueue::WaitResult> FrameQueue::waitAsync(Message& out) {
             if (!m_ready.empty()) {
                 out = m_ready.front();
                 m_ready.pop_front();
-                co_return WaitResult::Frame;
-            }
-            // Real frames always win over coalesced duplicates so a stalled
-            // worker cannot let markers pile up in front of fresh captures.
-            // Drain the counter before honoring stop() so the frame count sent
-            // over the wire still matches the count announced in FINAL.
-            if (m_pendingDuplicates > 0) {
-                --m_pendingDuplicates;
-                out = {kDuplicate, true, m_generation.load(std::memory_order_acquire)};
                 co_return WaitResult::Frame;
             }
             if (m_stopping) {
@@ -373,7 +363,6 @@ void FrameQueue::requestDiscard() {
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         clearLocked();
-        m_pendingDuplicates = 0;
         m_hasLastFrame = false;
     }
     notifyWaiters();
@@ -1495,7 +1484,7 @@ void Recorder::flushPendingFrames() {
             break;
         }
         if (slot == FrameQueue::kDuplicate) {
-            // reserve() already counted the duplicate request.
+            // reserve() already queued the duplicate marker.
             m_renderTexture->dropPbo(pbo);
             session->duplicated.fetch_add(1, std::memory_order_relaxed);
             continue;
@@ -1650,8 +1639,8 @@ void Recorder::captureFrame(cocos2d::CCNode* node) {
         const uint64_t generation = session->queue.generation();
 
         // Before starting a new readback, harvest the oldest completed one.
-        // Zero timeout: a frame that is not ready increments the coalesced
-        // duplicate counter, exactly like the full synchronous queue today.
+        // Zero timeout: a frame that is not ready becomes a duplicate marker,
+        // exactly like the full synchronous queue today.
         const int ready = m_renderTexture->pollPbo(generation, std::chrono::nanoseconds{0});
         ++session->pboPolls;
         if (ready >= 0) {
@@ -1667,7 +1656,7 @@ void Recorder::captureFrame(cocos2d::CCNode* node) {
             }
 
             if (slot == FrameQueue::kDuplicate) {
-                // reserve() counted the duplicate request because the queue is full.
+                // reserve() queued the duplicate marker because the queue is full.
                 m_renderTexture->dropPbo(ready);
                 session->duplicated.fetch_add(1, std::memory_order_relaxed);
             } else {
