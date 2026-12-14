@@ -1,12 +1,13 @@
 # 4K60 Recording Performance Plan (Tier 1 + Tier 2)
 
-Status: Step 1.0 baseline complete (see `docs/BASELINE.md`); Tier 1+2
-implementation not started. Written 2026-12-13 from the 1080p-vs-4K DEGAUSS
-log investigation (Geode logs `Geode 2026-12-13 12.31.37.log` = 1080p,
-`Geode 2026-12-13 12.33.34.log` = 4K). Simplified: helper reader/writer
-threading (the former Step 1.1) has been removed from this plan; it is
-deferred unless post-Tier-2 measurements show the helper remains the
-bottleneck at NV12 frame sizes.
+Status: Step 1.0 baseline complete (see `docs/BASELINE.md`); Step 1.1
+helper pipe enlargement complete 2026-12-13 (see the Step 1.1 result).
+Steps 1.2+ and Tier 2 not started. Written 2026-12-13 from the 1080p-vs-4K
+DEGAUSS log investigation (Geode logs `Geode 2026-12-13 12.31.37.log` =
+1080p, `Geode 2026-12-13 12.33.34.log` = 4K). Simplified: helper
+reader/writer threading (the former Step 1.1) has been removed from this
+plan; it is deferred unless post-Tier-2 measurements show the helper remains
+the bottleneck at NV12 frame sizes.
 
 This document is written so a reader with no prior context can implement,
 test, and validate both tiers. Read sections 1–3 first; each tier then has
@@ -210,6 +211,18 @@ optional, same best-effort treatment. (The mod side would need a raw
 handle through `arc::TcpStream::inner()`/qsox for `SO_SNDBUF`; treat as
 optional follow-up, not a Tier 1 blocker — loopback autotuning already
 buffers megabytes.)
+
+**Result (2026-12-13): complete.** `startEncoder` now requests a 1 MiB
+ffmpeg stdin pipe and logs the applied size at debug level under
+`--debug-timing`; failure is ignored. The optional `SO_RCVBUF` change was
+evaluated and omitted: A/B runs showed no gain (47.92 vs 46.53 fps median)
+and setting it explicitly disables loopback TCP receive autotuning, which
+already grows well beyond the 4 MiB request. Verification: helper builds
+clean; `./scripts/run-helper-tests.sh` **16 pass / 0 fail** (same pass
+set); 4K prebuilt-frame receive (240 frames, 3840x2160 RGBA) **48.58 /
+47.67 / 47.45 fps, median 47.67 fps** against the Step 1.0 baseline median
+of 39.75 fps (+20%), inside this tier's expected 45–55 fps range. The
+manual DEGAUSS check remains part of the Step 1.4 gates after Step 1.2.
 
 ### Step 1.2 — Mod: stop duplicate markers starving real frames
 
@@ -482,8 +495,9 @@ v9-compatible RGBA behavior within the same build), or revert the commit.
 
 ## 6. Sequencing, dependencies, and open decisions
 
-Recommended order: **Step 1.0 baseline (complete) → Steps 1.1–1.2 →
-measure the Tier 1 mitigation → Tier 2 (2.1–2.6) → final 4K60 gates**.
+Recommended order: **Step 1.0 baseline (complete) → Step 1.1 (complete) →
+Step 1.2 → measure the Tier 1 mitigation → Tier 2 (2.1–2.6) → final 4K60
+gates**.
 Step 1.3 depth knobs are only for evidence-backed tuning. Tier 2 can
 land before the Tier 1 mitigations if preferred; duplicate coalescing
 (Step 1.2) remains worthwhile in either order as a safety net for

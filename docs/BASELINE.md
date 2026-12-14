@@ -4,6 +4,11 @@ Status: **Step 1.0 baseline captured 2026-12-13** at commit `8291522`
 ("Remove clap atom crop normalization"). This is the before picture for
 `docs/4K60-PERFORMANCE-PLAN.md`; no Step 1.1+ behavior is included.
 
+> **Update:** Step 1.1 (helper ffmpeg pipe enlargement) completed
+> 2026-12-13. The measurements below remain the pre-change reference; the
+> post-change 4K throughput result is recorded in the Step 1.1 result in
+> `docs/4K60-PERFORMANCE-PLAN.md`.
+
 ## Environment
 
 | Item | Value |

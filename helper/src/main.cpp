@@ -110,6 +110,12 @@ void logLine(const char* level, const std::string& message) {
     }
 }
 
+/// Diagnostics that are only useful when profiling; --debug-timing enables them
+/// without cluttering normal field logs.
+void logDebug(const Options& opt, const std::string& message) {
+    if (opt.debugTiming) logLine("debug", message);
+}
+
 double elapsedMs(SteadyClock::time_point start) {
     return std::chrono::duration<double, std::milli>(SteadyClock::now() - start).count();
 }
@@ -727,6 +733,20 @@ bool startEncoder(const Options& opt, const Handshake& handshake,
     if (::pipe(pipeFd) < 0) {
         logLine("error", errorMessage("pipe"));
         return false;
+    }
+
+    // Best-effort: the default 64 KiB pipe costs hundreds of reader/writer
+    // wakeups per 4K RGBA frame (~33 MB). The kernel clamps the request to
+    // /proc/sys/fs/pipe-max-size and may round it up; EPERM/ENOSPC just leaves
+    // the previous size in place, so never fail the session over this.
+    const int requestedPipeSize = 1024 * 1024;
+    const int pipeSize = ::fcntl(pipeFd[1], F_SETPIPE_SZ, requestedPipeSize);
+    if (pipeSize < 0) {
+        logDebug(opt, "ffmpeg pipe size request of " +
+                          std::to_string(requestedPipeSize) + " bytes failed: " +
+                          errorMessage("fcntl(F_SETPIPE_SZ)"));
+    } else {
+        logDebug(opt, "ffmpeg pipe size = " + std::to_string(pipeSize) + " bytes");
     }
 
     pid_t child = ::fork();
