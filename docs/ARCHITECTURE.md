@@ -16,7 +16,7 @@ covers the runtime process/data-flow design.
 │  │   → v10 handshake + output path    │   TCP    │ bind 127.0.0.1:27184 (PCM)           │  │
 │  │   ← Ack with planned path         │◄─────────┤ plan free output path                │  │
 │  │ FMOD DSP → lock-free ring ────────┼─ TCP PCM►│ sample-indexed f32le → RAM PCM file  │  │
-│  │ FBO capture + PBO readback        ├─────────►│ RGBA frames → ffmpeg stdin           │  │
+│  │ FBO capture + PBO readback        ├─────────►│ NV12/RGBA frames → ffmpeg stdin      │  │
 │  │ death/respawn → discard control   ├─────────►│ kill ffmpeg, clear RAM files         │  │
 │  │   ← fresh Ack (new planned path)  │◄─────────┤ restart ffmpeg, keep session open    │  │
 │  │ stop → final markers (both sockets)────────►│ drain PCM, wait ffmpeg, mux FLAC      │  │

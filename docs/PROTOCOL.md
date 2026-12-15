@@ -179,7 +179,7 @@ resamples. In v9 the audio `Final` carries the final sample count in `sampleInde
 The path in `FinalStatus` is authoritative: the helper may have picked a different
 `_N` name while the recording was buffered in RAM.
 
-## Connection and session flow (v9)
+## Connection and session flow (v10)
 
 1. Helper validates argv, creates the output directory, plans the first output path,
    binds the video listener on `127.0.0.1:ipc-port`, and waits up to 20 s for a
@@ -221,17 +221,20 @@ artifacts at all; the helper log is the only diagnostic.
 The helper rejects a handshake unless: magic/version/token match; dimensions are
 non-zero and even; fps is non-zero; codec is AV1; quality is 1–51; async depth is
 1–64; B-depth is 1–4; GOP is 1–10000; tile columns/rows are both zero or both
-non-zero and ≤ 4; tile groups are 1–16; and audio is either fully disabled or has a
+non-zero and ≤ 4; tile groups are 1–16; flags must not combine `FlipVertical` with `Nv12` or set
+unknown bits; and audio is either fully disabled or has a
 rate in 8000–192000 with 1–8 channels. The audio handshake must also match the video
 handshake's token, rate, and channel count.
 
-## Versioning and commit rule (v9)
+## Versioning and commit rule (v10)
 
 Bump `kVersion` for any layout or semantic change; both sides must reject a mismatch.
 
-v9 makes the commit rule explicit:
+v9 made the commit rule explicit; v10 keeps it unchanged and adds only the
+`Nv12` pixel-format handshake flag (frame byte size follows the flag;
+`FlipVertical`+`Nv12` and unknown flag bits are rejected):
 
-- `kVersion = 9`.
+- `kVersion = 10` (v9: `9`).
 - `FINAL` carries the expected video frame count and audio sample count; the helper
   validates them against the frames it wrote and the PCM it buffered.
 - Audio `Final` carries the final sample index.

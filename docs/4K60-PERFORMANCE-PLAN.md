@@ -14,7 +14,8 @@ complete 2026-12-14 (NV12 protocol flag, setting/plumbing, the mod GPU
 conversion pass, and helper NV12 acceptance; see the Step 2.4 result); the
 Step 2.5 quality-equivalence gate passed 2026-12-14, automated and manual
 (60.37 dB average plane PSNR vs swscale plus the manual 1080p DEGAUSS A/B;
-see the Step 2.5 result) — the Step 2.6 gates remain.
+see the Step 2.5 result); the Step 2.6 automated gates pass 2026-12-14 —
+only the manual 4K60 DEGAUSS gate (Step 2.6 item 2) remains.
 Written 2026-12-13 from
 the 1080p-vs-4K DEGAUSS log investigation (Geode logs
 `Geode 2026-12-13 12.31.37.log` = 1080p,
@@ -740,6 +741,30 @@ only way to arm it is a playtest job override).
 5. Docs: `docs/PROTOCOL.md` (flag + v10), `docs/ARCHITECTURE.md`
    (conversion location), `docs/TESTING.md` (NV12 A/B procedure),
    `mod.json` setting description.
+
+**Result (2026-12-14): automated gates complete; the manual 4K60 gate
+(item 2) remains.** (1) `./scripts/run-helper-tests.sh` **19 pass / 0
+fail** on host and with `USE_FLATPAK=1`, including `1080p60-nv12`,
+`4k60-nv12`, and `double-reset-nv12`; RGBA cases unchanged.
+(3) 1080p60 regression in both modes is covered by the Step 2.5 manual
+DEGAUSS pair (RGBA and NV12 both clean, `docs/BASELINE.md`) and the
+`flat-video`/`flat-video-rgba` playtest pair. (4) Discard/cancel/abort in
+NV12 mode, playtest build (harness default `useNv12:true`, confirmed by
+`format NV12` in each Geode log): `death-discard` **PASS (48 checks**, one
+discard, valid 30-frame final MP4), `quit-abort` **PASS (26)**,
+`abort-mid-recording` **PASS (25)**, `manual-restart` **PASS (46)**;
+`./scripts/run-async-ipc-test.sh` ok. (5) Docs: `docs/PROTOCOL.md`
+harmonized to v10 (session-flow/versioning headings, flag validation
+including the `FlipVertical`+`Nv12` and unknown-bit rejection),
+`docs/ARCHITECTURE.md` diagram now reads NV12/RGBA frames (conversion
+location was documented in Step 2.3), `docs/TESTING.md` NV12 A/B procedure
+landed with Step 2.5, `mod.json` setting description verified accurate.
+Release build was rebuilt and reinstalled into both bottles afterwards
+(no playtest marker in the release DLL). Item 2 — manual DEGAUSS 4K60
+with NV12 on: captured ≥95% of sent, duplicated <1–5%, `video send` p50
+single-digit ms, `pbo copy` p50 <1 ms, bitrate in the tens of Mbps,
+`mpdecimate` distinct ≈ captured — is the remaining gate; Tier 2 closes
+when that take lands in `docs/BASELINE.md`.
 
 Rollback at any point: set `nv12-readback` off (both peers revert to the
 v9-compatible RGBA behavior within the same build), or revert the commit.
