@@ -2,7 +2,7 @@
 
 Standalone Geometry Dash recording mod for Linux/Wine/Bottles with a native AV1 VAAPI hardware-encoding helper.
 
-**Status:** v0.9.1, protocol v10 (NV12 flag landed in Step 2.1; mod NV12 setting/plumbing landed in Step 2.2; GPU conversion pass landed in Step 2.3 and the helper NV12 path was verified in Step 2.4 (4K prebuilt-frame receive median 173 fps vs 49 fps RGBA), Step 2.5 is complete (60.37 dB average plane PSNR vs swscale, plus the manual 1080p DEGAUSS A/B: identical visuals, `color_range=tv` both)). The helper hardening (commit semantics/watchdog), async session start, PBO async readback, and Phases 1–6 (portable paths/packaging through coroutine-based IPC and small code/metadata polish) are complete. 4K60 Tier 1 Steps 1.0–1.3 are complete (baseline, 1 MiB helper pipe, FIFO-duplicate revert, queue/PBO depth defaults raised to 8/5); Step 1.4 gates are complete (helper tests, 4K throughput median 46.45 fps, targeted playtests, and manual DEGAUSS takes: 4K captured 203 distinct-paced frames vs 84 pre-1.3, 1080p unchanged), so Tier 1 is closed. Tier 2 Steps 2.1–2.6 are complete (NV12 GPU conversion + transport; 4K60 manual gates: Power Point 100% captured, DEGAUSS 86.9% human-played / 94.1% bot+Hide-Preview with the residual bound by that level's GPU load — see the Step 2.6 result), so Tier 2 is closed with the gate revision documented there. Audio-first AV1+FLAC recording works through Wine; deterministic in-game playtests cover the main matrix, with manual visual/audio feel checks still useful.
+**Status:** v0.10.0, protocol v10. The 4K60 performance plan is closed: Tier 1 (1 MiB helper pipe, FIFO duplicate revert, queue/PBO defaults raised to 8/5) and Tier 2 (GPU BT.601 NV12 conversion + transport, verified at 60.37 dB plane PSNR vs swscale) are complete. In the original Step 2.6 gate configuration, Power Point captures 100% at 4K60; DEGAUSS captures 86.9% human-played / 94.1% bot+Hide-Preview with correct pacing — the residual bound there is that level's GPU load, not recorder transport (see the Step 2.6 result in `docs/4K60-PERFORMANCE-PLAN.md`). Optional sparse tick-indexed CFR (Step 2.7) remains deferred. Audio-first AV1+FLAC recording works through Wine; deterministic in-game playtests cover the main matrix, with manual visual/audio feel checks still useful.
 
 ## Quick start
 
@@ -39,7 +39,7 @@ On a fresh install, recording works without editing any path settings. The `.geo
 * **AMD VAAPI AV1 coded size:** This stack pads 1080p to a coded `1920x1082`. Nautilus and most video players report and display the coded size, including the padded rows.
 * **Music-end mode tracks music, not effects:** The level-complete fanfare is an effect. If the level song is still playing, music-end mode captures the tail naturally; if the song already ended, auto-stop falls back to the end-screen delay.
 * **FLAC in MP4:** ffmpeg/VLC handle it, but some older players may not.
-* **Force TPS cost:** It uses fixed 240 Hz real-time substeps, so speed stays correct, but the PBO copy plus extra simulation can still reduce performance. Disable it, disable **Async PBO Readback**, or lower frame queue depth if needed.
+* **Force TPS cost:** It uses fixed 240 Hz real-time substeps, so speed stays correct, but the PBO copy plus extra simulation can still reduce performance. At 4K keep it enabled — disabling it dropped capture to ~55% and desynced audio/video in testing. At lower resolutions, disable it, disable **Async PBO Readback**, or lower frame queue depth if needed.
 * **Paths:** Path settings are Linux paths inside the Bottles sandbox. `Z:\...` and `C:\...` paths are converted automatically, and helper/output paths may contain spaces and shell metacharacters; the mod passes them through a generated `Z:\tmp` bootstrap script rather than the `start /unix` command line. Very long paths are still limited by the sandbox filesystem.
 * **Windows/Wine only:** The mod is a Geode Windows DLL; the helper is a native Linux ELF inside the Bottles sandbox.
 
@@ -51,9 +51,9 @@ On a fresh install, recording works without editing any path settings. The `.geo
 | `docs/ARCHITECTURE.md` | Runtime process/data-flow design and failure handling |
 | `docs/PROTOCOL.md` | Wire protocol layout, session flow, validation, and versioning |
 | `docs/TESTING.md` | Verification checklist |
-| `docs/BASELINE.md` | Baseline of record: build/test pass set, 1080p/4K DEGAUSS metrics, helper throughput |
+| `docs/BASELINE.md` | Measurement record: baseline, gate takes, and helper throughput for the 4K60 plan |
 | `docs/PLAYTEST.md` | Deterministic in-game playtest automation using an embedded auto level |
-| `docs/4K60-PERFORMANCE-PLAN.md` | Step-by-step Tier 1 + Tier 2 plan for sustaining 4K60 capture without quality loss |
+| `docs/4K60-PERFORMANCE-PLAN.md` | Completed Tier 1 + Tier 2 record for sustaining 4K60 capture without quality loss (Step 2.7 optional) |
 | `container/` | Podman scripts and local build image |
 | `mod/` | Geode mod project (Win64, GD 2.2091, Geode 6.x) |
 | `helper/` | Native Linux encoder helper project |

@@ -1,37 +1,24 @@
 # 4K60 Recording Performance Plan (Tier 1 + Tier 2)
 
-Status: Step 1.0 baseline complete (see `docs/BASELINE.md`); Step 1.1
-helper pipe enlargement complete 2026-12-13 (see the Step 1.1 result);
-Step 1.2 duplicate coalescing was implemented in `3a46c4d` and reverted
-2026-12-14 after DEGAUSS evidence showed it breaks CFR pacing (see the
-Step 1.2 result); Step 1.3 depth knobs complete 2026-12-14 (queue-depth
-default 3 → 8, PBO ring 3 → 5, on the post-1.1 DEGAUSS evidence; see the
-Step 1.3 result). Step 1.4 mitigation gates complete 2026-12-14 (host-side
-gates plus the manual DEGAUSS 4K60/1080p takes; see the Step 1.4 result) —
-Tier 1 is closed as a mitigation tier and Tier 2 is next; sparse
-tick-indexed CFR is an optional Tier 2 refinement (Step 2.7). Steps 2.1–2.4
-complete 2026-12-14 (NV12 protocol flag, setting/plumbing, the mod GPU
-conversion pass, and helper NV12 acceptance; see the Step 2.4 result); the
-Step 2.5 quality-equivalence gate passed 2026-12-14, automated and manual
-(60.37 dB average plane PSNR vs swscale plus the manual 1080p DEGAUSS A/B;
-see the Step 2.5 result); Step 2.6 completed 2026-12-14 with a
-documented gate revision: DEGAUSS at 4K reaches 86.9% captured
-human-played (94.1% bot-played with Hide Preview on), while a lighter
-4K level in the original gate configuration captures **100%** — the
-residual DEGAUSS duplicates are that level's GPU load, not recorder
-transport (see the Step 2.6 result). Tier 2 is closed; Step 2.7
-remains optional.
-Written 2026-12-13 from
-the 1080p-vs-4K DEGAUSS log investigation (Geode logs
-`Geode 2026-12-13 12.31.37.log` = 1080p,
-`Geode 2026-12-13 12.33.34.log` = 4K). Simplified: helper reader/writer
-threading (the former Step 1.1) has been removed from this plan; it is
-deferred unless post-Tier-2 measurements show the helper remains the
-bottleneck at NV12 frame sizes.
+Status: **Closed 2026-12-14.** Tier 1 closed as a mitigation tier (Step 1.1
+pipe enlargement; Step 1.2 duplicate coalescing implemented in `3a46c4d`
+and reverted for breaking CFR pacing; Step 1.3 depth defaults 8/5;
+Step 1.4 gates). Tier 2 closed with the documented gate revision
+(Steps 2.1–2.6: NV12 protocol/GPU conversion/transport, 60.37 dB plane
+PSNR vs swscale; Power Point 100% captured in the original gate
+configuration, DEGAUSS 86.9% human-played / 94.1% bot+Hide-Preview with
+the residual bound by that level's GPU load). Step 2.7 sparse
+tick-indexed CFR remains optional/deferred. Post-plan cleanup removed
+the temporary Step 2.5 PSNR dump harness; its evidence remains in the
+Step 2.5 result and `docs/BASELINE.md`. Written 2026-12-13 from the
+1080p-vs-4K DEGAUSS log investigation (logs
+`Geode 2026-12-13 12.31.37.log` = 1080p, `Geode 2026-12-13 12.33.34.log` =
+4K). Helper reader/writer threading was removed from this plan during
+simplification and stays deferred.
 
-This document is written so a reader with no prior context can implement,
-test, and validate both tiers. Read sections 1–3 first; each tier then has
-ordered steps, exact files/functions to touch, and acceptance gates.
+This document records the completed implementation and its evidence.
+Read sections 1–3 first; each step then has the files/functions touched,
+result, and acceptance gates.
 
 ---
 

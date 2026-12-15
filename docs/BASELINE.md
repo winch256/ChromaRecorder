@@ -1,16 +1,12 @@
 # Baseline
 
-Status: **Step 1.0 baseline captured 2026-12-13** at commit `8291522`
-("Remove clap atom crop normalization"). This is the before picture for
-`docs/4K60-PERFORMANCE-PLAN.md`; no Step 1.1+ behavior is included.
-
-> **Update:** Step 1.1 (helper ffmpeg pipe enlargement) completed
-> 2026-12-13. The measurements below remain the pre-change reference; the
-> post-change 4K throughput result is recorded in the Step 1.1 result in
-> `docs/4K60-PERFORMANCE-PLAN.md`. A post-1.1/pre-1.3 confirmation take
-> recorded 2026-12-14 is in the next section, and the post-1.3 manual
-> takes for the Step 1.4 gates (same day) are in the section after it.
-> Tier 1 closed with those takes; see the Step 1.4 result in the plan.
+Status: **Measurement record for `docs/4K60-PERFORMANCE-PLAN.md`.** The
+Step 1.0 baseline was captured 2026-12-13 at commit `8291522`
+("Remove clap atom crop normalization") and is the before picture (no
+Step 1.1+ behavior). Later sections append the post-1.1 confirmation
+take, the Step 1.4 manual gate takes, the Step 2.5 NV12 A/B, and the
+Step 2.6 4K gate/follow-up takes through Tier 2 closure (2026-12-14).
+The environment table below describes the Step 1.0 baseline environment.
 
 ## Environment
 
