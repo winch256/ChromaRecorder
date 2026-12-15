@@ -285,32 +285,12 @@ the resulting video for orientation and shader/visual regressions.
 
 The GPU conversion must produce the same pixels swscale produced from the
 RGBA path (BT.601 limited), or the `nv12-readback` default-on is not safe.
-Two automated halves and one manual half:
+One automated half and one manual half. (Plane-level equivalence was
+verified during Step 2.5 — 60.37 dB average PSNR vs swscale, flipped
+reference 20.49 dB — and the one-off dump harness used for that check was
+removed in the post-plan cleanup; see the Step 2.5 result in
+`docs/4K60-PERFORMANCE-PLAN.md`.)
 
-* **Plane level (automated, run this first):**
-  `./scripts/playtest/run.sh --case nv12-psnr` (first run of a playtest
-  build: add `--build --install`). The case forces synchronous readback
-  with NV12 on and `debugDumpFrame` armed; the mod writes the 60th
-  captured frame next to the MP4 as raw RGBA (`.dump-rgba.raw`) and raw
-  NV12 (`.dump-nv12.raw`) from the *same* rendered scene. The verifier
-  converts the RGBA dump with swscale (`format=nv12`, the pre-NV12 helper
-  conversion) and scores plane PSNR with ffmpeg's `psnr` filter. Gate:
-  average ≥ 45 dB (investigate below that — matrix, range, averaging, or
-  orientation); target > 50 dB. Measured 2026-12-14: **60.37 dB average
-  (Y 63.61 / U 55.82 / V 59.40)** at 1920×1080, with a flipped-reference
-  diagnostic at 20.49 dB confirming orientation. The dump is playtest-only
-  (no user setting can arm it) and uses the synchronous path, which shares
-  the conversion passes and plane layout with PBO readback;
-  `auto-shader` covers the PBO path end to end. To re-score a result
-  directory by hand (width/height from its `report.json`):
-  ```sh
-  D=<result dir>; W=1920; H=1080
-  ffmpeg -v error -y -f rawvideo -pix_fmt rgba -s ${W}x${H} -i "$D"/*.dump-rgba.raw \
-    -vf format=nv12 -f rawvideo "$D/manual-ref.nv12"
-  ffmpeg -hide_banner -f rawvideo -pix_fmt nv12 -s ${W}x${H} -i "$D"/*.dump-nv12.raw \
-    -f rawvideo -pix_fmt nv12 -s ${W}x${H} -i "$D/manual-ref.nv12" \
-    -filter_complex psnr -f null -
-  ```
 * **End-to-end statistics (automated):** `./scripts/playtest/run.sh
   --case auto-shader` (NV12 on) and `--case auto-shader-rgba` (off) must
   both pass the same golden frame (measured mean RGB error 0.44 vs 0.43,

@@ -12,7 +12,6 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <fstream>
 #include <string_view>
 #include <vector>
 
@@ -463,16 +462,6 @@ public:
     /// format, not off the requested one.
     bool nv12Active() const { return m_nv12Active; }
 
-    /// Step 2.5 plane-level PSNR gate (playtest-only; see RecorderSettings::
-    /// debugDumpFrame). `dosPrefix` is the requested output path converted
-    /// to a Z:\ DOS path, since the Windows process cannot open the Unix
-    /// sandbox path. Only the synchronous capture path dumps (see
-    /// maybeDumpFramePair()).
-    void setDebugFrameDump(bool enabled, std::string dosPrefix) {
-        m_dumpEnabled = enabled;
-        m_dumpDosPrefix = std::move(dosPrefix);
-    }
-
     int acquirePbo() {
         if (!m_pboActive) return -1;
         for (size_t i = 0; i < kPboCount; ++i) {
@@ -515,11 +504,6 @@ public:
             glReadPixels(0, 0, static_cast<GLsizei>(m_width / 2), static_cast<GLsizei>(m_height / 2),
                          GL_RG, GL_UNSIGNED_BYTE,
                          buffer + static_cast<size_t>(m_width) * m_height);
-            // Step 2.5: pair this frame's NV12 planes (just read into
-            // `buffer`) with an RGBA readback of the same scene texture,
-            // before anything re-renders it. No-op unless the playtest
-            // harness armed the dump; see maybeDumpFramePair().
-            maybeDumpFramePair(buffer);
             glBindBuffer(GL_PIXEL_PACK_BUFFER, oldPbo);
         } else {
             glReadPixels(0, 0, m_width, m_height, GL_RGBA, GL_UNSIGNED_BYTE, buffer);
@@ -1132,68 +1116,6 @@ void main() {
         if (cullEnabled) glEnable(GL_CULL_FACE);
     }
 
-    /// Writes one paired dump for the Step 2.5 plane-level PSNR gate: the
-    /// raw RGBA readback of the scene texture that was just converted
-    /// (`<output>.dump-rgba.raw`, byte-identical to what an RGBA session
-    /// would send the helper) alongside the NV12 planes already read into
-    /// the queue slot (`<output>.dump-nv12.raw`). Host-side, ffmpeg converts
-    /// the RGBA dump with swscale (the old helper conversion) and the two
-    /// NV12 results are scored with the `psnr` filter; see
-    /// docs/TESTING.md. Skipping the first second-ish of captures keeps the
-    /// dump on representative gameplay instead of a startup frame. Runs
-    /// only on the synchronous capture path, which shares
-    /// runNv12Conversion() and the plane layout with the PBO path; a dump
-    /// failure logs once and never retries.
-    void maybeDumpFramePair(uint8_t* nv12Buffer) {
-        if (!m_dumpEnabled || m_dumpDone || !nv12Buffer) return;
-        if (++m_dumpCounter < kDumpFrameIndex) return;
-        m_dumpDone = true;
-
-        try {
-            const size_t rgbaBytes = static_cast<size_t>(m_width) * m_height * 4u;
-            const size_t nv12Bytes = frameBytes();
-            std::vector<uint8_t> rgba(rgbaBytes);
-
-            GLint oldFbo = 0;
-            glGetIntegerv(GL_FRAMEBUFFER_BINDING, &oldFbo);
-            glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
-            glViewport(0, 0, m_width, m_height);
-            glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-            glReadPixels(0, 0, m_width, m_height, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
-            const GLenum error = glGetError();
-            glBindFramebuffer(GL_FRAMEBUFFER, oldFbo);
-            if (error != GL_NO_ERROR) {
-                geode::log::warn(
-                    "NV12 PSNR debug dump failed (scene RGBA readback GL error {:#x})",
-                    static_cast<unsigned>(error));
-                return;
-            }
-
-            auto writeFile = [](std::string const& path, uint8_t const* data, size_t bytes) {
-                std::ofstream out(path, std::ios::binary | std::ios::trunc);
-                if (!out) return false;
-                out.write(reinterpret_cast<char const*>(data),
-                          static_cast<std::streamsize>(bytes));
-                out.flush();
-                return out.good();
-            };
-            const auto rgbaPath = m_dumpDosPrefix + ".dump-rgba.raw";
-            const auto nv12Path = m_dumpDosPrefix + ".dump-nv12.raw";
-            if (!writeFile(rgbaPath, rgba.data(), rgbaBytes) ||
-                !writeFile(nv12Path, nv12Buffer, nv12Bytes)) {
-                geode::log::warn("NV12 PSNR debug dump failed (could not write {})",
-                                 m_dumpDosPrefix);
-                return;
-            }
-            geode::log::info(
-                "NV12 PSNR debug dump written: {} ({} bytes), {} ({} bytes) "
-                "at capture {} {}x{}",
-                rgbaPath, rgbaBytes, nv12Path, nv12Bytes, m_dumpCounter, m_width, m_height);
-        } catch (...) {
-            geode::log::warn("NV12 PSNR debug dump failed (allocation error)");
-        }
-    }
-
     uint32_t m_width;
     uint32_t m_height;
     // Requested by the session snapshot; effective only via m_nv12Active,
@@ -1221,12 +1143,6 @@ void main() {
     uint64_t m_pboSequence = 0;
     bool m_pboActive = false;
     int m_copyFailureLogs = 0;
-    // Step 2.5 paired-dump state (synchronous NV12 captures only).
-    static constexpr uint32_t kDumpFrameIndex = 60;
-    bool m_dumpEnabled = false;
-    bool m_dumpDone = false;
-    uint32_t m_dumpCounter = 0;
-    std::string m_dumpDosPrefix;
 };
 
 Recorder::Recorder() = default;
@@ -1957,23 +1873,6 @@ bool Recorder::start(RecorderSettings settings, std::string& error) {
         session->settings.flags = static_cast<uint32_t>(protocol::FrameFlags::None);
     }
 
-    // Step 2.5 dump: arm only for an effective NV12 session. The dump runs
-    // in the synchronous capture path (it pairs both readbacks of one
-    // rendered frame), so warn when PBO readback would bypass it.
-    if (session->settings.debugDumpFrame) {
-        if (!session->settings.useNv12) {
-            geode::log::warn(
-                "NV12 PSNR debug dump skipped: session is RGBA, not NV12");
-        } else {
-            m_renderTexture->setDebugFrameDump(
-                true, toDosPath(session->settings.output));
-            if (session->pboActive) {
-                geode::log::warn(
-                    "NV12 PSNR debug dump requires synchronous readback; "
-                    "skipped while PBO readback is active");
-            }
-        }
-    }
     const auto frameSize = protocol::frameBytes(
         session->settings.width, session->settings.height, session->settings.useNv12);
     session->queue.reset(session->settings.queueDepth, frameSize);

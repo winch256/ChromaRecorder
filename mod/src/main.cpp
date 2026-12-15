@@ -287,9 +287,6 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
     settings.flags = settings.useNv12
         ? static_cast<uint32_t>(protocol::FrameFlags::Nv12)
         : static_cast<uint32_t>(protocol::FrameFlags::None);
-    // Step 2.5 paired-dump gate is playtest-only on purpose: no mod setting
-    // feeds it, so shipped builds can never enable the extra file write.
-    settings.debugDumpFrame = overrides.debugDumpFrame.value_or(false);
     // Snapshot the per-frame auto-stop/visual settings with the session. The
     // game hooks then read these without touching Mod storage every frame.
     settings.endscreenSeconds = std::clamp(

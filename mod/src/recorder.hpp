@@ -68,13 +68,6 @@ struct RecorderSettings : StreamSettings {
     // before the handshake if NV12 setup in RenderTexture::begin fails or
     // is unavailable.
     bool useNv12 = true;
-    // Step 2.5 plane-level PSNR gate: when true (playtest harness only; no
-    // user-facing setting feeds this, so normal builds never enable it),
-    // the synchronous NV12 capture path writes one paired dump next to the
-    // output — the scene's raw RGBA readback plus the GPU-converted NV12
-    // planes for the same rendered frame — for offline comparison against
-    // swscale's conversion. See RenderTexture::capture().
-    bool debugDumpFrame = false;
     // Cached with the session so per-frame hooks never query Mod settings.
     double endscreenSeconds = 3.4;
     bool autoStopOnMusic = false;

@@ -25,9 +25,6 @@ struct SessionOverrides {
     std::optional<bool> debugTiming;
     std::optional<bool> usePbo;
     std::optional<bool> useNv12;
-    /// Playtest-only Step 2.5 paired RGBA/NV12 dump. No user setting maps
-    /// to this; it stays false for the normal REC/keybind paths.
-    std::optional<bool> debugDumpFrame;
     std::optional<double> endscreenSeconds;
     std::optional<bool> autoStopOnMusic;
     std::optional<bool> forceTps;

@@ -202,7 +202,6 @@ Job fields:
 | `record` | Recorder overrides; omitted values use the documented defaults |
 | `record.usePbo` | `true` (default) for the PBO async readback path, `false` for synchronous `glReadPixels` |
 | `record.useNv12` | `true` (default) for GPU NV12 conversion/readback, `false` for RGBA transfer |
-| `record.debugDumpFrame` | `true` arms the Step 2.5 paired RGBA/NV12 raw dump (sync NV12 path only; see `docs/TESTING.md`) |
 | `record.debugTiming` | Enable per-session timing lines |
 | `record.output` / `record.outputDirectory` | Override the output file/directory; accepts Unix, `Z:\`, or `C:\` paths |
 | `record.helperPath` / `record.ffmpegPath` / `record.device` | Override runtime paths; accepts Unix, `Z:\`, or `C:\` paths |
@@ -404,7 +403,6 @@ playtest run, then rebuild normally to return the bottle to a release install.
 | `flat-120fps` | `auto_flat` | completes, 120 FPS | frame count/duration |
 | `auto-shader` | `auto_shader` | completes, audio off | golden-frame RGB error, orientation (NV12 on) |
 | `auto-shader-rgba` | `auto_shader` | completes, audio off, `useNv12:false` | same golden frame on the RGBA path (Step 2.5 A/B) |
-| `nv12-psnr` | `auto_flat` | stop after 180 frames, sync NV12, dump armed | paired-dump sizes/content, plane PSNR vs swscale ≥ 45 dB, `color_range=tv` |
 | `flat-video-rgba` | `auto_flat` | completes, audio off, `useNv12:false` | RGBA mirror of `flat-video` for size/bitrate A/B |
 | `flat-record-button` | `auto_flat`, `recordButton` | completes | REC geometry, notifications/icons, no control overlap |
 | `async-start` | `auto_flat` | stop after 90 frames | `Start request` < 50 ms, overlap probe rejected |
@@ -455,8 +453,8 @@ Each case carries a `_verify` block. Supported fields:
 `minDurationSeconds`, `maxDurationSeconds`, `soakCycles`, `forceTps`, `queueDepth`,
 `frameHandoff`, `fixedDelaySeconds`, `fixedDelayFromHandoff`,
 `expectedStatusFrames`, `statusFrameTolerance`, `maxStartRequestMs`,
-`requireOverlapProbe`, `goldenFrame`, `useNv12`, `usePbo`, `nv12Psnr`
-(`minAverageDb`, default 45), `logMarkers`, `forbidLogMarkers`,
+`requireOverlapProbe`, `goldenFrame`, `useNv12`, `usePbo`,
+`logMarkers`, `forbidLogMarkers`,
 `logMarkerCounts`, `omitLogMarkers`, `helperLogMarkers`,
 `forbidHelperLogMarkers`, `helperDiscardLogs`, `forbidHelperDiscardLog`,
 `existingOutput`, `emptyOutputPath`, and `requireFfmpegLog`.
@@ -510,12 +508,6 @@ Case-specific checks:
 * **Golden frame:** a downsampled RGB frame is compared with the committed PPM
   reference; the mean per-channel absolute error must stay within the configured
   tolerance.
-* **NV12 plane PSNR:** the result dir's `.dump-rgba.raw`/`.dump-nv12.raw`
-  pair (same rendered frame) is checked for exact plane sizes and
-  non-degenerate content, the RGBA dump is converted with swscale, and the
-  two NV12 results are scored with ffmpeg's `psnr` filter (average ≥
-  `minAverageDb`, plus a flipped-reference orientation diagnostic in the
-  detail string); the output's `color_range` must be `tv`.
 
 ## Helper session log
 
