@@ -561,7 +561,12 @@ void audioReader(int client, int videoClient, const Handshake& videoHandshake,
                 !audio.aborted.load(std::memory_order_acquire)) {
                 logLine("error", "audio stream closed before its final marker");
                 audio.failed.store(true, std::memory_order_release);
-                if (videoClient >= 0) ::shutdown(videoClient, SHUT_RDWR);
+                // Do not shutdown the video socket here: the video thread is
+                // typically frames behind (blocked writing to ffmpeg), and
+                // shutdown discards video data still in flight, turning a
+                // clean EOF at a frame boundary into a spurious truncated
+                // payload. The video loop sees the peer's FIN itself once it
+                // has drained its buffered frames.
             }
             break;
         }
@@ -570,7 +575,10 @@ void audioReader(int client, int videoClient, const Handshake& videoHandshake,
         if (type == AudioMessageType::Abort && header.size == 0) {
             audio.aborted.store(true, std::memory_order_release);
             audio.stop.store(true, std::memory_order_release);
-            if (videoClient >= 0) ::shutdown(videoClient, SHUT_RDWR);
+            // Do not shutdown the video socket here (same reason as the EOF
+            // branch above): the video loop must drain its buffered frames
+            // and read the peer's video-stream ABORT header itself, which
+            // a shutdown would discard mid-payload.
             break;
         }
         if (type == AudioMessageType::Final) {

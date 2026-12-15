@@ -493,13 +493,16 @@ no RGBA write can land in an NV12-sized slot. The `Recording
 requested/started` logs now report the effective `format NV12|RGBA`.
 `FrameQueue`, the IPC worker, and statistics are unchanged (opaque slots
 sized by `queue.size()`). Verified with release + playtest mod builds
-(release artifact restored afterwards). Helper matrix (`run-helper-tests.sh`,
-host): **17 pass / 2 fail** — `abort` and `drop-without-final-audio` fail
-in the helper/Python-client socket-close path (helper reports a truncated
-frame payload instead of the abort/FINAL markers; reproduced manually
-with only the HEAD helper + client involved). That code is untouched by
-this step and all NV12 cases pass, so the two failures are pre-existing
-and need separate investigation; they are not a Step 2.2 regression. The
+(release artifact restored afterwards). The helper matrix initially showed
+**17 pass / 2 fail** (`abort`, `drop-without-final-audio`) in untouched
+helper/client code; follow-up investigation found the cause in
+`audioReader`: on audio abort/EOF it shut down the video socket while the
+video thread was frames behind writing to ffmpeg, discarding in-flight
+video data and producing a spurious truncated-payload error instead of
+the drained abort header / boundary EOF. Fixed by no longer shutting down
+the video socket on those paths (the video loop sees the peer's ABORT
+header or FIN itself; the watchdog still bounds a wedged peer). Matrix
+after the fix: **19 pass / 0 fail** on host (and in the sandbox). The
 manual A/B and plane-level PSNR gates remain Steps 2.5/2.6, after the
 Step 2.3 conversion pass exists.
 
