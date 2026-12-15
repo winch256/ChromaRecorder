@@ -2221,18 +2221,12 @@ void Recorder::captureFrame(cocos2d::CCNode* node) {
         const uint64_t generation = session->queue.generation();
 
         // Before starting a new readback, harvest the oldest completed one.
-        // Bounded wait (Step 2.6 follow-up experiment): at 4K the oldest
-        // fence occasionally signals a few ms past the tick boundary, and a
-        // zero-timeout poll turns each such overrun into a duplicate marker
-        // (384 not-ready polls on the first NV12 4K take, 174 with Hide
-        // Preview on). Waiting up to 3 ms converts short overruns into
-        // captures; at 1080p fences are already signaled here so the wait
-        // returns immediately. The cost is a bounded main-thread stall on
-        // stall ticks only (frame p95 at 4K is ~3.6 ms against a 16.7 ms
-        // budget). If a fence still has not signaled after the wait, the
-        // duplicate path below runs exactly as before.
-        const int ready = m_renderTexture->pollPbo(
-            generation, std::chrono::milliseconds(3));
+        // Zero timeout: a frame that is not ready becomes a duplicate marker,
+        // exactly like the full synchronous queue today. (A 3 ms bounded
+        // wait was tried in the Step 2.6 follow-up and changed nothing —
+        // 170 vs 174 not-ready polls at 4K — because the stalls are
+        // multi-tick GPU backlogs, not short fence overruns; reverted.)
+        const int ready = m_renderTexture->pollPbo(generation, std::chrono::nanoseconds{0});
         ++session->pboPolls;
         if (ready >= 0) {
             ++session->pboReady;
