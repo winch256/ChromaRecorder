@@ -394,7 +394,13 @@ uint8_t* FrameQueue::lastFrameData() {
 
 class Recorder::RenderTexture {
 public:
-    RenderTexture(uint32_t width, uint32_t height) : m_width(width), m_height(height) {}
+    // `useNv12` is the session's requested pixel format (Step 2.2). The GPU
+    // conversion pass that makes NV12 frames real lands in Step 2.3; until
+    // begin() sets m_nv12Active, this texture only ever produces RGBA, and
+    // frameBytes() follows the effective format so PBO/sync readback sizes
+    // can never disagree with the queue slots or the handshake flag.
+    RenderTexture(uint32_t width, uint32_t height, bool useNv12)
+        : m_width(width), m_height(height), m_useNv12(useNv12) {}
 
     void begin(bool usePbo) {
         glGetIntegerv(GL_FRAMEBUFFER_BINDING, &m_oldFBO);
@@ -426,6 +432,14 @@ public:
         glBindRenderbuffer(GL_RENDERBUFFER, m_oldRBO);
         glBindFramebuffer(GL_FRAMEBUFFER, m_oldFBO);
 
+        // Step 2.3 adds the NV12 conversion targets/shaders here and sets
+        // m_nv12Active only when that setup succeeds. Until then NV12 stays
+        // inactive and Recorder::start downgrades the session to RGBA before
+        // allocating the queue or completing the handshake (Step 2.3
+        // failure handling). frameBytes() below reads m_nv12Active, so the
+        // PBO ring created here is sized for the effective format.
+        m_nv12Active = false;
+
         if (usePbo) m_pboActive = createPboRing();
     }
 
@@ -438,6 +452,11 @@ public:
     }
 
     bool pboActive() const { return m_pboActive; }
+
+    /// True only when NV12 conversion setup succeeded in begin(). Callers
+    /// must key the handshake flag and frame sizes off this effective
+    /// format, not off the requested one.
+    bool nv12Active() const { return m_nv12Active; }
 
     int acquirePbo() {
         if (!m_pboActive) return -1;
@@ -616,7 +635,9 @@ private:
     };
 
     size_t frameBytes() const {
-        return static_cast<size_t>(m_width) * m_height * 4u;
+        // Single source of truth for the frame byte size (Step 2.2): the
+        // shared protocol derivation follows the effective pixel format.
+        return protocol::frameBytes(m_width, m_height, m_nv12Active);
     }
 
     bool createPboRing() {
@@ -672,6 +693,10 @@ private:
 
     uint32_t m_width;
     uint32_t m_height;
+    // Requested by the session snapshot; effective only via m_nv12Active,
+    // which begin() sets after successful NV12 setup (Step 2.3).
+    bool m_useNv12 = false;
+    bool m_nv12Active = false;
     GLuint m_fbo = 0;
     GLuint m_texture = 0;
     GLint m_oldFBO = 0;
@@ -1272,7 +1297,7 @@ arc::Future<> Recorder::runLifecycleAsync(std::shared_ptr<Session> session) {
     session->startupTotalMs = elapsedMs(session->startBegin);
     geode::log::info(
         "Recording started: {}x{}@{} -> {} (AV1 CQP {}, async_depth {}, b_depth {}, gop {}, "
-        "tiles {}x{}, frame queue {}, audio {}, readback {})",
+        "tiles {}x{}, frame queue {}, audio {}, readback {}, format {})",
         session->settings.width, session->settings.height, session->settings.fps,
         session->settings.output, session->settings.quality, session->settings.asyncDepth,
         session->settings.bDepth, session->settings.gop, session->settings.tileColumns,
@@ -1281,7 +1306,8 @@ arc::Future<> Recorder::runLifecycleAsync(std::shared_ptr<Session> session) {
             ? std::to_string(session->settings.audioSampleRate) + " Hz/" +
                   std::to_string(session->settings.audioChannels) + " ch"
             : "disabled",
-        session->pboActive ? "PBO async" : "synchronous");
+        session->pboActive ? "PBO async" : "synchronous",
+        session->settings.useNv12 ? "NV12" : "RGBA");
     if (session->timingEnabled) {
         geode::log::info(
             "Startup timing: request {:.2f} ms, total {:.2f} ms (audio {:.2f}, spawn {:.2f}, "
@@ -1387,18 +1413,30 @@ bool Recorder::start(RecorderSettings settings, std::string& error) {
     // Create them before the worker wakes so the first captured frame has a
     // destination, but do not expose Recording until the sockets are ready.
     const auto setupBegin = Clock::now();
-    auto frameSize = static_cast<size_t>(session->settings.width) *
-                     session->settings.height * 4u;
-    session->queue.reset(session->settings.queueDepth, frameSize);
 
     m_session = session;
     m_renderTexture = std::make_unique<RenderTexture>(
-        session->settings.width, session->settings.height);
+        session->settings.width, session->settings.height, session->settings.useNv12);
     m_renderTexture->begin(session->settings.usePbo);
     session->pboActive = m_renderTexture->pboActive();
     if (session->settings.usePbo && !session->pboActive) {
         geode::log::warn("PBO readback setup failed; using synchronous glReadPixels");
     }
+
+    // Resolve the effective pixel format before allocating the queue and
+    // before the handshake (Steps 2.2/2.3): if NV12 setup did not succeed,
+    // downgrade this session to RGBA so the queue slot size, the capture
+    // paths, and the handshake flag always agree. FrameQueue/IPC/statistics
+    // are format-agnostic (opaque byte slots), so only the size changes.
+    if (session->settings.useNv12 && !m_renderTexture->nv12Active()) {
+        geode::log::warn(
+            "NV12 GPU readback unavailable; falling back to RGBA readback");
+        session->settings.useNv12 = false;
+        session->settings.flags = static_cast<uint32_t>(protocol::FrameFlags::None);
+    }
+    const auto frameSize = protocol::frameBytes(
+        session->settings.width, session->settings.height, session->settings.useNv12);
+    session->queue.reset(session->settings.queueDepth, frameSize);
 
     auto director = cocos2d::CCDirector::sharedDirector();
     m_oldProjectionDelegate = director->m_pProjectionDelegate;
@@ -1408,7 +1446,7 @@ bool Recorder::start(RecorderSettings settings, std::string& error) {
 
     geode::log::info(
         "Recording requested: {}x{}@{} -> {} (AV1 CQP {}, async_depth {}, b_depth {}, gop {}, "
-        "tiles {}x{}, frame queue {}, audio {}, readback {})",
+        "tiles {}x{}, frame queue {}, audio {}, readback {}, format {})",
         session->settings.width, session->settings.height, session->settings.fps,
         session->settings.output, session->settings.quality, session->settings.asyncDepth,
         session->settings.bDepth, session->settings.gop, session->settings.tileColumns,
@@ -1417,7 +1455,8 @@ bool Recorder::start(RecorderSettings settings, std::string& error) {
             ? std::to_string(session->settings.audioSampleRate) + " Hz/" +
                   std::to_string(session->settings.audioChannels) + " ch"
             : "disabled",
-        session->pboActive ? "PBO async" : "synchronous");
+        session->pboActive ? "PBO async" : "synchronous",
+        session->settings.useNv12 ? "NV12" : "RGBA");
 
     // The game-thread cost of a start request. Everything after this point is
     // spawn/connect/handshake on the lifecycle worker.

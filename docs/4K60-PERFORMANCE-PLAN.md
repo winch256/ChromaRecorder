@@ -474,6 +474,35 @@ Files: `mod/mod.json`, `mod/src/main.cpp` (`buildRecorderSettings`),
   byte slots) — no changes expected there beyond the size. This is the
   main reason Tier 2 is contained.
 
+**Result (2026-12-14): complete — plumbing only; NV12 activation stays
+dormant until Step 2.3.** Added the `nv12-readback` bool setting (default
+on; `mod/mod.json`, frame-queue-depth description made format-neutral),
+`RecorderSettings::useNv12 = true`, and — wired like `use-pbo` —
+`SessionOverrides::useNv12` plus playtest job/report `useNv12` fields.
+`buildRecorderSettings` sets `settings.flags` to `Nv12` when the setting
+is on (`FlipVertical` is never set, so the helper's combo rejection cannot
+trigger). `Recorder::start` now creates `RenderTexture` first (it takes
+the requested format), then resolves the effective format via the new
+`RenderTexture::nv12Active()` *before* `queue.reset()` and the handshake:
+until Step 2.3's conversion setup succeeds in `begin()`, the session is
+downgraded to RGBA (flag cleared, one warning logged), so the queue slot
+size (`protocol::frameBytes(width, height, useNv12)`), the capture/PBO
+sizes (`RenderTexture::frameBytes()` now follows the *effective* format
+through the same shared helper), and the handshake flag always agree —
+no RGBA write can land in an NV12-sized slot. The `Recording
+requested/started` logs now report the effective `format NV12|RGBA`.
+`FrameQueue`, the IPC worker, and statistics are unchanged (opaque slots
+sized by `queue.size()`). Verified with release + playtest mod builds
+(release artifact restored afterwards). Helper matrix (`run-helper-tests.sh`,
+host): **17 pass / 2 fail** — `abort` and `drop-without-final-audio` fail
+in the helper/Python-client socket-close path (helper reports a truncated
+frame payload instead of the abort/FINAL markers; reproduced manually
+with only the HEAD helper + client involved). That code is untouched by
+this step and all NV12 cases pass, so the two failures are pre-existing
+and need separate investigation; they are not a Step 2.2 regression. The
+manual A/B and plane-level PSNR gates remain Steps 2.5/2.6, after the
+Step 2.3 conversion pass exists.
+
 ### Step 2.3 — Mod: GPU conversion pass in `RenderTexture`
 
 File: `mod/src/recorder.cpp`, class `Recorder::RenderTexture`
