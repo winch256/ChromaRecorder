@@ -365,6 +365,28 @@ a zero-timeout poll. Next experiments/fixes are tracked in the Step
 2.6 result in `docs/4K60-PERFORMANCE-PLAN.md`; Tier 2 does not close
 on this take alone.
 
+Follow-up 4K takes (same day, log `Geode 2026-12-14 21.16.06.log`):
+
+| Take | Config | Captured / sent | Duplicated | `video send` p50 | `pbo copy` p50 | Bitrate |
+|---|---|---|---|---|---|---|
+| `_2.mp4` | Force TPS **off** (user-played) | 1612 / 2922 (**55.2%**) | 1310 | 6.143 ms | 2.815 ms | 60.98 Mbps |
+| `_3.mp4` | Bot-played, **Hide Preview on**, Force TPS on | 2753 / 2926 (**94.1%**) | 173 (5.9%) | 2.559 ms | 1.279 ms | 86.73 Mbps |
+
+The Force-TPS-off take is rejected: besides capturing only 55.2%
+(queue-full drops dominate — PBO ready 2919 but only 1612 copies), the
+user observed the output speeding up at the start and slowing down at
+the end (A/V desync), so that configuration breaks pacing at 4K.
+Force TPS on (the default) is required for correct 4K capture ticks.
+The bot Hide-Preview take improves captured from 86.9% to 94.1%
+(not-ready polls 384 → 174, no-free 379 → 169), confirming the preview
+render's GPU work contributed to the fence stalls, but still misses
+the ≥95% / <5% gate lines. Remaining stalls at 4K are in the capture
+render/conversion/readback pipeline itself. Next experiment: bounded
+PBO poll wait in `captureFrame()` (see the Step 2.6 result in the
+plan), retested in the same bot Hide-Preview configuration; a lighter
+4K level (normal play, gate configuration) remains the diagnostic for
+whether DEGAUSS's own load is the residual bound.
+
 ## Throughput baseline (prebuilt-frame sender)
 
 `scripts/helper-selftest.py` builds every frame in Python and tops out near

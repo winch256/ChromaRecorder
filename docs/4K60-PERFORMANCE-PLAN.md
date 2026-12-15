@@ -777,14 +777,21 @@ captured), but `pbo copy` p50 is 1.279 ms. That is ~52 unique fps at
 bounded mod-side by PBO fence latency (384 not-ready polls, 379
 no-free ticks), not by the socket/helper (`video send` p50 2.559 ms;
 Step 2.4 synthetic NV12 receive was 173 fps). Tier 2 therefore does
-**not** close on this take. Follow-ups, in order: (a) a repeat 4K take
-with **Hide Preview** on (removes the duplicate 4K preview render from
-the GPU queue; pixels/encoder unchanged) to see whether capture alone
-reaches ≥95%; (b) if not, a capture-path change under test — a bounded
-poll wait for the oldest fence instead of zero-timeout, and/or the
-Step 2.7 tick-indexed harvest-any-ready scheme (time-safe only with
-explicit ticks); (c) only with that evidence, revise the ≥95% gate in
-this plan with rationale. Do not relax the gate on this take alone.
+**not** close on this take. Follow-ups: (a) a repeat 4K take with **Force TPS off** was REJECTED —
+captured fell to 55.2% and the user observed speed-up/slow-down A/V
+desync, so Force TPS on is required for correct 4K capture pacing
+(`docs/BASELINE.md`); (b) a bot-played **Hide Preview on** take reached
+**94.1%** captured (173 duplicated, 5.9%), confirming preview-render
+GPU work contributed to the stalls but still missing the gate lines;
+(c) next, a bounded poll wait for the oldest PBO fence in
+`captureFrame()` (3 ms instead of zero-timeout: at 1080p fences are
+already signaled so the wait returns immediately; at 4K it converts
+short fence overruns from duplicates into captures at a bounded
+main-thread cost), retested in the bot Hide-Preview configuration;
+(d) a lighter 4K level in the original gate configuration remains the
+diagnostic for DEGAUSS's own load; (e) if needed, Step 2.7 tick-indexed
+harvest-any-ready. Only with that evidence, revise the ≥95% gate with
+rationale. Do not relax the gate on these takes alone.
 
 Rollback at any point: set `nv12-readback` off (both peers revert to the
 v9-compatible RGBA behavior within the same build), or revert the commit.
