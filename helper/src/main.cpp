@@ -1,6 +1,7 @@
 // Native VAAPI encoder helper for the Wine Geometry Dash recorder prototype.
-// Receives framed RGBA frames over loopback TCP and pipes them into ffmpeg.
-// AV1 VAAPI is the only encoder exposed; quality is CQP via -global_quality.
+// Receives framed RGBA or NV12 frames (handshake flag) over loopback TCP and
+// pipes them into ffmpeg. AV1 VAAPI is the only encoder exposed; quality is
+// CQP via -global_quality.
 
 #include "../../shared/protocol.hpp"
 

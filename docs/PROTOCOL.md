@@ -190,7 +190,9 @@ The path in `FinalStatus` is authoritative: the helper may have picked a differe
    for the audio client while also watching the video socket for an early abort
    (any early video payload is treated as canceled).
 5. Mod connects the PCM socket, sends `AudioHandshake`, and reads `Ack`.
-6. Helper starts ffmpeg (rawvideo RGBA on stdin → VAAPI AV1 in `/dev/shm`).
+6. Helper starts ffmpeg (rawvideo in the handshake pixel format on stdin →
+   VAAPI AV1 in `/dev/shm`: RGBA goes through the `format=nv12` CPU conversion,
+   NV12 is a pure `hwupload`).
 7. Mod streams video frames and sample-indexed PCM continuously. The mod gates the
    PCM worker until the first real video frame and clears the ring at the producer's
    current head, so audio sample 0 matches video frame 0. Audio is the clock; video

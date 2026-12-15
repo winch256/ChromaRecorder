@@ -9,10 +9,10 @@ default 3 → 8, PBO ring 3 → 5, on the post-1.1 DEGAUSS evidence; see the
 Step 1.3 result). Step 1.4 mitigation gates complete 2026-12-14 (host-side
 gates plus the manual DEGAUSS 4K60/1080p takes; see the Step 1.4 result) —
 Tier 1 is closed as a mitigation tier and Tier 2 is next; sparse
-tick-indexed CFR is an optional Tier 2 refinement (Step 2.7). Steps 2.1–2.3
-complete 2026-12-14 (NV12 protocol flag, setting/plumbing, and the mod GPU
-conversion pass; see the Step 2.3 result) — the Step 2.5 plane-level PSNR
-gate and the Step 2.6 manual DEGAUSS gates remain.
+tick-indexed CFR is an optional Tier 2 refinement (Step 2.7). Steps 2.1–2.4
+complete 2026-12-14 (NV12 protocol flag, setting/plumbing, the mod GPU
+conversion pass, and helper NV12 acceptance; see the Step 2.4 result) — the
+Step 2.5 plane-level PSNR gate and the Step 2.6 manual DEGAUSS gates remain.
 Written 2026-12-13 from
 the 1080p-vs-4K DEGAUSS log investigation (Geode logs
 `Geode 2026-12-13 12.31.37.log` = 1080p,
@@ -625,6 +625,35 @@ File: `helper/src/main.cpp` (`startEncoder`, receive loop).
 - Selftest + run-helper-tests NV12 cases from Step 2.1 must pass,
   including discard-restart in NV12 mode (encoder restart reuses the
   same args; the restart path calls `startEncoder` again).
+
+**Result (2026-12-14): complete — the helper code landed with Step 2.1;
+this step verified it end-to-end and added the NV12 throughput
+measurement.** `startEncoder` derives `-pixel_format` from
+`usesNv12(handshake)` (`nv12`/`rgba`); the filter stays
+`format=nv12,hwupload` (RGBA path: swscale converts; NV12 path: pure
+upload, no CPU conversion), and the `FlipVertical` branch is unreachable
+for NV12 because handshake validation rejects the combo. Expected frame
+size is `protocol::frameBytes(handshake)` (12.4 MB at 4K NV12 vs 33.2 MB
+RGBA), the discard/restart path re-calls `startEncoder` with the same
+handshake (hence the same args), and the `streaming …` info line reports
+the negotiated format (`as nv12`/`as rgba`, confirmed in the test logs).
+
+Verification on a fresh helper build: `./scripts/run-helper-tests.sh`
+**19 pass / 0 fail**, including `1080p60-nv12`, `4k60-nv12`, and
+`double-reset-nv12` (discard-restart in NV12 mode); RGBA cases unchanged.
+NV12 and RGBA outputs probe identically for color metadata
+(`color_range=tv`, space/transfer/primaries `unknown`, exact
+`nb_frames`), so no extra ffmpeg color arguments were needed — the
+Step 2.5 gate still confirms equivalence on real mod frames.
+Throughput (prebuilt-frame sender, 240 frames at 3840×2160, helper
+`receive=` timing): RGBA **50.93 / 48.43 / 49.22 fps, median 49.22**;
+NV12 **173.11 / 172.36 / 175.63 fps, median 173.11** (3.5×, ~2.9× the
+60 fps requirement). The serialized helper loop is therefore no longer
+the 4K bottleneck at NV12 sizes, and helper threading stays deferred.
+`scripts/helper-throughput.py` gained `--pixel-format {rgba,nv12}` for
+this measurement (it was RGBA-only; the self-test cannot measure
+throughput at 4K per section 3.2). Step 2.5 (plane-level PSNR) and
+Step 2.6 (manual DEGAUSS gates) remain.
 
 ### Step 2.5 — Quality equivalence verification (gate before default-on)
 

@@ -95,11 +95,13 @@ Add `--debug-timing` to the helper to log the per-session timing line.
 
 `scripts/helper-selftest.py` builds each frame in Python and cannot measure
 pipeline throughput at 4K. Use the prebuilt-frame sender instead; it launches a
-real helper, sends one RGBA frame repeatedly with the same separate
-header/payload writes as the mod, and reports the helper's own `receive=` rate:
+real helper, sends one prebuilt frame (RGBA or NV12) repeatedly with the same
+separate header/payload writes as the mod, and reports the helper's own
+`receive=` rate:
 
 ```sh
 ./scripts/helper-throughput.py --flatpak                     # 4K, 240 frames
+./scripts/helper-throughput.py --pixel-format nv12           # 4K NV12, 240 frames
 ./scripts/helper-throughput.py --flatpak --width 1920 --height 1080
 ./scripts/helper-throughput.py --pattern zero                # host ffmpeg
 ```
@@ -107,9 +109,12 @@ header/payload writes as the mod, and reports the helper's own `receive=` rate:
 Expected on the baseline machine: `ok=True`, 4K receive ~45–48 fps after the
 Step 1.1 pipe enlargement (Step 1.4 median 46.45 fps, inside the expected
 45–55 fps range; the pre-1.1 baseline was ~39–41 fps, see `docs/BASELINE.md`),
-1080p ~185–200 fps. Run several times and compare medians; synthetic content
-is a pipeline ceiling, not a DEGAUSS measurement. Artifacts are kept under
-`<bottle>/drive_c/vaapi-recorder-throughput/`.
+1080p ~185–200 fps. With `--pixel-format nv12` the same 4K sender measured a
+173.11 fps median in the Step 2.4 A/B (173.11 / 172.36 / 175.63 fps vs an RGBA
+median of 49.22 fps the same session), so the helper receive loop is no longer
+the bottleneck at NV12 sizes. Run several times and compare medians; synthetic
+content is a pipeline ceiling, not a DEGAUSS measurement. Artifacts are kept
+under `<bottle>/drive_c/vaapi-recorder-throughput/`.
 
 The baseline of record, including the measured in-game rows and the full
 throughput table, is in `docs/BASELINE.md`.
