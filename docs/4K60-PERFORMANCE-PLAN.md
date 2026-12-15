@@ -14,8 +14,11 @@ complete 2026-12-14 (NV12 protocol flag, setting/plumbing, the mod GPU
 conversion pass, and helper NV12 acceptance; see the Step 2.4 result); the
 Step 2.5 quality-equivalence gate passed 2026-12-14, automated and manual
 (60.37 dB average plane PSNR vs swscale plus the manual 1080p DEGAUSS A/B;
-see the Step 2.5 result); the Step 2.6 automated gates pass 2026-12-14 —
-only the manual 4K60 DEGAUSS gate (Step 2.6 item 2) remains.
+see the Step 2.5 result); the Step 2.6 automated gates pass 2026-12-14,
+but the manual 4K60 DEGAUSS gate (item 2) was taken 2026-12-14 and
+**missed its criteria** (86.9% captured, 13.1% duplicated, `pbo copy`
+p50 1.279 ms — see the Step 2.6 result), so Tier 2 remains open pending
+a follow-up capture-path fix or a documented gate revision.
 Written 2026-12-13 from
 the 1080p-vs-4K DEGAUSS log investigation (Geode logs
 `Geode 2026-12-13 12.31.37.log` = 1080p,
@@ -742,8 +745,9 @@ only way to arm it is a playtest job override).
    (conversion location), `docs/TESTING.md` (NV12 A/B procedure),
    `mod.json` setting description.
 
-**Result (2026-12-14): automated gates complete; the manual 4K60 gate
-(item 2) remains.** (1) `./scripts/run-helper-tests.sh` **19 pass / 0
+**Result (2026-12-14): automated gates complete; manual 4K60 gate
+(item 2) taken and NOT met as written — Tier 2 stays open (see item 2
+paragraph below).** (1) `./scripts/run-helper-tests.sh` **19 pass / 0
 fail** on host and with `USE_FLATPAK=1`, including `1080p60-nv12`,
 `4k60-nv12`, and `double-reset-nv12`; RGBA cases unchanged.
 (3) 1080p60 regression in both modes is covered by the Step 2.5 manual
@@ -763,8 +767,24 @@ Release build was rebuilt and reinstalled into both bottles afterwards
 (no playtest marker in the release DLL). Item 2 — manual DEGAUSS 4K60
 with NV12 on: captured ≥95% of sent, duplicated <1–5%, `video send` p50
 single-digit ms, `pbo copy` p50 <1 ms, bitrate in the tens of Mbps,
-`mpdecimate` distinct ≈ captured — is the remaining gate; Tier 2 closes
-when that take lands in `docs/BASELINE.md`.
+`mpdecimate` distinct ≈ captured — was taken 2026-12-14 and **missed
+its criteria** (full lines in the Step 2.6-gate section of
+`docs/BASELINE.md`): one clean NV12 take, sent 2926, **captured 2543
+(86.9%)**, duplicated 383 (13.1%), dropped 0; `video send` p50 2.559 ms
+and bitrate 79.56 Mbps pass easily, `mpdecimate` kept 2527 (99.4% of
+captured), but `pbo copy` p50 is 1.279 ms. That is ~52 unique fps at
+4K — 12.5× the post-1.3 RGBA capture (203) with correct FIFO pacing —
+bounded mod-side by PBO fence latency (384 not-ready polls, 379
+no-free ticks), not by the socket/helper (`video send` p50 2.559 ms;
+Step 2.4 synthetic NV12 receive was 173 fps). Tier 2 therefore does
+**not** close on this take. Follow-ups, in order: (a) a repeat 4K take
+with **Hide Preview** on (removes the duplicate 4K preview render from
+the GPU queue; pixels/encoder unchanged) to see whether capture alone
+reaches ≥95%; (b) if not, a capture-path change under test — a bounded
+poll wait for the oldest fence instead of zero-timeout, and/or the
+Step 2.7 tick-indexed harvest-any-ready scheme (time-safe only with
+explicit ticks); (c) only with that evidence, revise the ≥95% gate in
+this plan with rationale. Do not relax the gate on this take alone.
 
 Rollback at any point: set `nv12-readback` off (both peers revert to the
 v9-compatible RGBA behavior within the same build), or revert the commit.

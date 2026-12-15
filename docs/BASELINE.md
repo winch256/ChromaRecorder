@@ -315,6 +315,56 @@ plane-level PSNR gate and the user's identical-visuals report, Step 2.5
 passes. NV12 is also faster at 1080p: `video send` p50 0.575 vs 1.279 ms
 and `pbo copy` p50 0.255 vs 0.703 ms.
 
+### Step 2.6 manual 4K60 NV12 gate (2026-12-14) — criteria NOT met
+
+Recorded by the user on the release build (`d6527e6`): 3840x2160@60,
+NV12 on, Log Timing Stats on, otherwise defaults (AV1 CQP 20,
+`async_depth 4`, `b_depth 1`, GOP 120, tiles 0x0, frame queue 8, PBO
+async, audio 44100 Hz/2 ch; log `Geode 2026-12-14 20.29.14.log`). One
+clean take, no discard (`ok=true`, 2926 frames). This is the first
+Tier 2 4K take; compare with the post-1.3 RGBA 4K row above.
+
+| | 4K NV12 (Step 2.6) | 4K RGBA post-1.3 |
+|---|---|---|
+| Sent frames | 2926 | 2923 |
+| Captured | **2543 (86.9% of sent)** | 203 |
+| Duplicated | 383 (13.1% of sent) | 2972 |
+| Dropped | 0 | 0 |
+| PBO polls / ready / not-ready | 2922 / 2538 / 384 | 3309 / 2802 / 507 |
+| PBO issues / copies | 2543 / 2538 | 2812 / 337 |
+| PBO no-free-buffer | 379 | 497 |
+| `video send` p50/p95 | **2.559 / 5.119 ms** | 20.479 / 26.623 ms |
+| `pbo copy` p50/p95 | 1.279 / 2.559 ms | 2.303 / 5.119 ms |
+| `render` p50/p95 | 0.575 / 1.023 ms | 0.447 / 1.151 ms |
+| `Start request` | 31.26 ms | 83.25 ms |
+| Video bitrate | **79.56 Mbps** | 10.21 Mbps |
+| `mpdecimate` distinct frames | **2527** (99.4% of captured) | 200 |
+| File size | 493,033,874 B | 70,203,241 B |
+
+Exact lines:
+
+```text
+Frame handoff: sent 2926 (captured 2543, duplicated 383, dropped 0); audio: 44100 Hz/2 ch, sent 2149376 samples, produced 2194944, consumed 2194944, ring peak 45568, dropped 0
+PBO readback: polls 2922, ready 2538, not-ready 384, issues 2543, copies 2538, copy failures 0, no free buffer 379
+Timing ms: frame p50/p95/p99 1.919/3.583/5.119 (max 6.655, n=2922); other stages p50/p95: reserve 0.001/0.002, render 0.575/1.023, readback 0.047/0.111, pbo copy 1.279/2.559, publish 0.009/0.012, video send 2.559/5.119, audio send 0.127/0.415
+```
+
+Gate reading (Step 2.6 item 2): **not met as written.** Captured 86.9%
+of sent (gate ≥95%), duplicated 13.1% (gate <1–5%), and `pbo copy` p50
+1.279 ms (gate <1 ms) miss; `video send` p50 2.559 ms (single-digit),
+bitrate 79.56 Mbps (tens of Mbps), and `mpdecimate` 2527 ≈ captured
+(99.4%) pass. The take sustains ~52 unique fps at 4K (2543 captured),
+12.5× the post-1.3 RGBA capture count, with correct FIFO pacing (no
+reordering; distinct ≈ captured). The remaining duplicates are
+mod-side PBO readiness, not transport: `video send` at 2.559 ms shows
+the socket/helper path is no longer the bottleneck (Step 2.4 measured
+173 fps synthetic NV12 receive), while 384 polls found the oldest PBO
+not ready and 379 ticks found no free PBO — GPU fence latency at 4K
+under the preview + capture double render, harvested oldest-only with
+a zero-timeout poll. Next experiments/fixes are tracked in the Step
+2.6 result in `docs/4K60-PERFORMANCE-PLAN.md`; Tier 2 does not close
+on this take alone.
+
 ## Throughput baseline (prebuilt-frame sender)
 
 `scripts/helper-selftest.py` builds every frame in Python and tops out near
