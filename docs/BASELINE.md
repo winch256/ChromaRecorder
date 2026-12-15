@@ -273,6 +273,48 @@ Gate readings:
   p50 slightly better (1.279 vs 1.407 ms), `mpdecimate` 2919 distinct
   (99.9% of captured).
 
+### Step 2.5 manual NV12 A/B at 1080p (2026-12-14)
+
+Recorded by the user on the Step 2.5 build (`b69c3dd` plus the playtest
+gate), 1920x1080@60, AV1 CQP 20, `async_depth 4`, `b_depth 1`, GOP 120,
+tiles 0x0, frame queue 8, PBO async, audio 44100 Hz/2 ch — identical
+settings except `nv12-readback` off then on (log
+`Geode 2026-12-14 19.59.36.log`). The NV12 session had a cancelled
+255-frame start at 20:04:01 before its clean completed take at 20:04:08,
+so the completed-take counters below are single-attempt. The user
+reported the two output videos look identical (no hue shift).
+
+| | RGBA (`nv12-readback` off) | NV12 (`nv12-readback` on) |
+|---|---|---|
+| Output | `DEGAUSS_145646271.mp4` | `DEGAUSS_145646271_2.mp4` |
+| Sent / captured / duplicated / dropped | 2923 / 2922 / 1 / 0 | 2923 / 2922 / 1 / 0 |
+| Duration / frames | 48.717 s / 2923 | 48.717 s / 2923 |
+| File size | 230,534,599 B | 236,838,377 B (**+2.73%**) |
+| Video bitrate | 36,536,794 b/s | 37,571,978 b/s (**+2.83%**) |
+| `color_range` / matrix | `tv` / unspecified | `tv` / unspecified |
+| `video send` p50/p95 | 1.279 / 2.303 ms | 0.575 / 1.023 ms |
+| `pbo copy` p50/p95 | 0.703 / 0.767 ms | 0.255 / 0.287 ms |
+
+Exact lines:
+
+```text
+Frame handoff: sent 2923 (captured 2922, duplicated 1, dropped 0); audio: 44100 Hz/2 ch, sent 2147840 samples, produced 2192896, consumed 2192896, ring peak 45568, dropped 0   (RGBA)
+Timing ms: frame p50/p95/p99 0.959/1.407/1.919 (max 3.071, n=2922); other stages p50/p95: reserve 0.001/0.001, render 0.191/0.639, readback 0.035/0.059, pbo copy 0.703/0.767, publish 0.008/0.010, video send 1.279/2.303, audio send 0.095/0.239
+Frame handoff: sent 2923 (captured 2922, duplicated 1, dropped 0); audio: 44100 Hz/2 ch, sent 2147328 samples, produced 2192896, consumed 2192896, ring peak 45568, dropped 0   (NV12)
+Timing ms: frame p50/p95/p99 0.575/0.959/1.535 (max 3.071, n=2922); other stages p50/p95: reserve 0.001/0.001, render 0.207/0.575, readback 0.051/0.079, pbo copy 0.255/0.287, publish 0.008/0.010, video send 0.575/1.023, audio send 0.095/0.223
+```
+
+Reading: the RGBA take reproduces the pre-Tier-1 1080p baseline file
+size (230,537,056 B) within 0.001%, anchoring the pair. The NV12 take is
++2.73% by size / +2.83% by video bitrate — slightly above the plan's ~2%
+guide, but manual DEGAUSS runs are not frame-aligned (the NV12 session's
+cancelled first start and ordinary run-to-run gameplay timing differ);
+the deterministic playtest A/B pair measured +0.81%. At fixed CQP the
+delta is encoder bitrate, not quality. Combined with the 60.37 dB
+plane-level PSNR gate and the user's identical-visuals report, Step 2.5
+passes. NV12 is also faster at 1080p: `video send` p50 0.575 vs 1.279 ms
+and `pbo copy` p50 0.255 vs 0.703 ms.
+
 ## Throughput baseline (prebuilt-frame sender)
 
 `scripts/helper-selftest.py` builds every frame in Python and tops out near

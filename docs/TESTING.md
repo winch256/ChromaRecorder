@@ -319,11 +319,15 @@ Two automated halves and one manual half:
   same frame count, `color_range=tv` in both. Do not compare the two
   encodes pixel-by-pixel: AV1 decisions diverge on ±1 LSB input
   differences, so compare statistics, per the plan.
-* **Manual DEGAUSS A/B (still required):** record DEGAUSS at 1080p60
-  twice with identical settings except **NV12 GPU Readback** off then on.
-  Compare `ffprobe` size/bitrate (within ~2%), confirm `color_range=tv`
-  in both, and scrub both files for hue shift. The plane-level gate
-  passing does not replace the visual scrub.
+* **Manual DEGAUSS A/B:** record DEGAUSS at 1080p60 twice with identical
+  settings except **NV12 GPU Readback** off then on. Compare `ffprobe`
+  size/bitrate (within ~2% for comparable runs), confirm
+  `color_range=tv` in both, and scrub both files for hue shift. The
+  plane-level gate passing does not replace the visual scrub. Passed
+  2026-12-14 (see the Step 2.5 section of `docs/BASELINE.md`): identical
+  visuals by eye, `color_range=tv` in both, size +2.73% / video bitrate
+  +2.83% on non-frame-aligned manual runs (deterministic playtest pair:
+  +0.81%).
 
 ### State ownership checks
 

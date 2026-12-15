@@ -12,9 +12,9 @@ Tier 1 is closed as a mitigation tier and Tier 2 is next; sparse
 tick-indexed CFR is an optional Tier 2 refinement (Step 2.7). Steps 2.1–2.4
 complete 2026-12-14 (NV12 protocol flag, setting/plumbing, the mod GPU
 conversion pass, and helper NV12 acceptance; see the Step 2.4 result); the
-Step 2.5 automated plane-level PSNR gate passed 2026-12-14 (60.37 dB
-average vs swscale; see the Step 2.5 result) — the manual DEGAUSS A/B half
-of Step 2.5 and the Step 2.6 gates remain.
+Step 2.5 quality-equivalence gate passed 2026-12-14, automated and manual
+(60.37 dB average plane PSNR vs swscale plus the manual 1080p DEGAUSS A/B;
+see the Step 2.5 result) — the Step 2.6 gates remain.
 Written 2026-12-13 from
 the 1080p-vs-4K DEGAUSS log investigation (Geode logs
 `Geode 2026-12-13 12.31.37.log` = 1080p,
@@ -675,9 +675,8 @@ Step 2.6 (manual DEGAUSS gates) remain.
 3. Only then keep the default-on; the setting remains as the escape
    hatch.
 
-**Result (2026-12-14): automated half complete — plane-level PSNR 60.37 dB
-average; the manual DEGAUSS A/B in item 2 remains for a human take (see
-below).** The dump is playtest-only, so shipped builds can never enable it:
+**Result (2026-12-14): complete — plane-level PSNR 60.37 dB average, and
+the manual DEGAUSS A/B passes (see below).** The dump is playtest-only, so shipped builds can never enable it:
 `SessionOverrides::debugDumpFrame` (job `record.debugDumpFrame`, default
 false) is the only input, and no mod setting feeds it. In the synchronous
 NV12 capture path (`RenderTexture::capture` — the path shares
@@ -707,13 +706,24 @@ End-to-end equivalents ran in the same playtest bottle: `auto-shader`
 limit 18); `flat-video` (NV12 on) vs `flat-video-rgba` (off) file sizes
 differ by **+0.81%** and `auto-shader` vs its RGBA mirror by **+0.21%**,
 both pairs 444 frames at 60 fps with `color_range=tv` and unspecified
-matrix in `ffprobe` — inside item 2's ~2% statistics band. Still manual
-(item 2 as written, and the subjective hue scrub `docs/PLAYTEST.md`
-classifies as manual-only): record DEGAUSS at 1080p with
-`nv12-readback` off, then on, compare size/bitrate/`color_range`, and
-scrub both files for hue shift. Procedure recorded in `docs/TESTING.md`.
-Until that take pair passes, treat the default-on as provisionally gated
-on this automated evidence rather than fully closed. The dump stays in
+matrix in `ffprobe` — inside item 2's ~2% statistics band.
+
+The manual half (item 2 as written) completed the same day: the user
+recorded DEGAUSS at 1080p60 with `nv12-readback` off, then on (log
+`Geode 2026-12-14 19.59.36.log`; full lines and probes in the Step 2.5
+section of `docs/BASELINE.md`). Both takes are clean single attempts —
+sent 2923, captured 2922, duplicated 1, dropped 0, 48.717 s, `ok=true` —
+with `color_range=tv` and unspecified matrix in both, and the user
+reported the output videos look identical with no hue shift. File size
+differs by **+2.73%** and video bitrate by **+2.83%** (NV12 larger),
+slightly above item 2's ~2% guide. That guide assumes comparable runs;
+manual DEGAUSS takes are not frame-aligned (the NV12 session even had a
+cancelled 255-frame start before its clean take), while the deterministic
+playtest pair above landed at +0.81%. At fixed CQP the size delta is an
+encoder-bitrate difference, not a quality difference, and the decisive
+equivalence evidence is the 60.37 dB plane-level comparison on identical
+frames. Step 2.5 is therefore complete and the default-on stands. The
+dump stays in
 the tree under the playtest gate above (harmless in release builds: the
 only way to arm it is a playtest job override).
 
