@@ -2,7 +2,7 @@
 """Prebuilt-frame throughput sender for the native helper.
 
 The protocol self-test builds every frame in Python and therefore cannot
-measure pipeline throughput at 4K (docs/4K60-PERFORMANCE-PLAN.md, section 3.2).
+measure pipeline throughput at 4K (docs/archive/4K60-PERFORMANCE-PLAN.md, section 3.2).
 This harness builds one prebuilt frame, sends it repeatedly with separate
 header/payload ``sendall`` calls (the same shape as the mod's AsyncIpc), and
 reports the helper's own receive timing.

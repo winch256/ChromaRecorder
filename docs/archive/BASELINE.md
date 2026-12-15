@@ -1,6 +1,6 @@
 # Baseline
 
-Status: **Measurement record for `docs/4K60-PERFORMANCE-PLAN.md`.** The
+Status: **Measurement record for `docs/archive/4K60-PERFORMANCE-PLAN.md`.** The
 Step 1.0 baseline was captured 2026-12-13 at commit `8291522`
 ("Remove clap atom crop normalization") and is the before picture (no
 Step 1.1+ behavior). Later sections append the post-1.1 confirmation
@@ -150,7 +150,7 @@ the confirmation is 5.10 Mbps, a 1.8% difference. File sizes are 220 MB,
 
 Recorded on current HEAD (`c714dbb`: Step 1.1 pipe enlargement plus the
 Step 1.2 FIFO-duplicate revert), queue depth 3, PBO ring 3. This is the
-evidence for the Step 1.3 depth decision in `docs/4K60-PERFORMANCE-PLAN.md`.
+evidence for the Step 1.3 depth decision in `docs/archive/4K60-PERFORMANCE-PLAN.md`.
 
 | | 4K confirmation (pre-1.1) | Post-1.1, pre-1.3 |
 |---|---|---|
@@ -358,7 +358,7 @@ the socket/helper path is no longer the bottleneck (Step 2.4 measured
 not ready and 379 ticks found no free PBO — GPU fence latency at 4K
 under the preview + capture double render, harvested oldest-only with
 a zero-timeout poll. Next experiments/fixes are tracked in the Step
-2.6 result in `docs/4K60-PERFORMANCE-PLAN.md`; Tier 2 does not close
+2.6 result in `docs/archive/4K60-PERFORMANCE-PLAN.md`; Tier 2 does not close
 on this take alone.
 
 Follow-up 4K takes (same day, log `Geode 2026-12-14 21.16.06.log`):
@@ -426,7 +426,7 @@ DEGAUSS (render p50 0.575 ms, not-ready 384 → 174 with Hide Preview →
 transport or conversion: `video send` is 2.0–2.6 ms in all takes and
 the synthetic NV12 helper receive measured 173 fps in Step 2.4. See
 the gate revision in the Step 2.6 result in
-`docs/4K60-PERFORMANCE-PLAN.md`.
+`docs/archive/4K60-PERFORMANCE-PLAN.md`.
 
 ## Throughput baseline (prebuilt-frame sender)
 

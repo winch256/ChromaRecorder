@@ -10,7 +10,7 @@ configuration, DEGAUSS 86.9% human-played / 94.1% bot+Hide-Preview with
 the residual bound by that level's GPU load). Step 2.7 sparse
 tick-indexed CFR remains optional/deferred. Post-plan cleanup removed
 the temporary Step 2.5 PSNR dump harness; its evidence remains in the
-Step 2.5 result and `docs/BASELINE.md`. Written 2026-12-13 from the
+Step 2.5 result and `docs/archive/BASELINE.md`. Written 2026-12-13 from the
 1080p-vs-4K DEGAUSS log investigation (logs
 `Geode 2026-12-13 12.31.37.log` = 1080p, `Geode 2026-12-13 12.33.34.log` =
 4K). Helper reader/writer threading was removed from this plan during
@@ -201,7 +201,7 @@ pipe enlargement alone is not expected to guarantee 4K60.
    prebuilt frame repeatedly with the mod's separate header/payload writes.
 
 Result: captured 2026-12-13 at commit `8291522` and recorded in
-`docs/BASELINE.md` (build/test pass set, 1080p/4K DEGAUSS lines and probes,
+`docs/archive/BASELINE.md` (build/test pass set, 1080p/4K DEGAUSS lines and probes,
 and 4K throughput medians). A fresh 4K confirmation take reproduced the
 pre-change signature (71 captured, 3217 duplicated, `video send` p50
 20.48 ms, 5.10 Mbps, 70 distinct frames). Re-run these steps on the comparison
@@ -281,7 +281,7 @@ by the new pre-1.3 DEGAUSS take, so both defaults were raised.** The take
 was recorded on `c714dbb` (Step 1.1 pipe + Step 1.2 FIFO revert) before
 this step started: `Geode 2026-12-14 17.52.46.log`,
 `DEGAUSS_145646271.mp4` (44,463,376 B; see the post-1.1 section in
-`docs/BASELINE.md` for the full lines and probe). Headline numbers:
+`docs/archive/BASELINE.md` for the full lines and probe). Headline numbers:
 captured 84, duplicated 3197, dropped 0; PBO polls 3343, ready 2527,
 not-ready 816, issues 2533, copies 146, copy failures 0, no free buffer
 810; `video send` p50/p95 20.479/26.623 ms; video bitrate 5.98 Mbps;
@@ -359,7 +359,7 @@ headroom needed for reliable 4K60 unique capture.
 Gates 1 and 2 and the automated equivalents of gate 4 ran on commit
 `9c3a4dd`; the manual gate 3 take and the manual 1080p regression were
 recorded the same day (full lines and probes in the post-1.3 section of
-`docs/BASELINE.md`).
+`docs/archive/BASELINE.md`).
 
 1. `./scripts/run-helper-tests.sh`: **16 pass / 0 fail** on the host and
    **16 pass / 0 fail** with `USE_FLATPAK=1` (same pass set as Step 1.0,
@@ -704,7 +704,7 @@ matrix in `ffprobe` — inside item 2's ~2% statistics band.
 The manual half (item 2 as written) completed the same day: the user
 recorded DEGAUSS at 1080p60 with `nv12-readback` off, then on (log
 `Geode 2026-12-14 19.59.36.log`; full lines and probes in the Step 2.5
-section of `docs/BASELINE.md`). Both takes are clean single attempts —
+section of `docs/archive/BASELINE.md`). Both takes are clean single attempts —
 sent 2923, captured 2922, duplicated 1, dropped 0, 48.717 s, `ok=true` —
 with `color_range=tv` and unspecified matrix in both, and the user
 reported the output videos look identical with no hue shift. File size
@@ -739,7 +739,7 @@ closed.** (1) `./scripts/run-helper-tests.sh` **19 pass / 0
 fail** on host and with `USE_FLATPAK=1`, including `1080p60-nv12`,
 `4k60-nv12`, and `double-reset-nv12`; RGBA cases unchanged.
 (3) 1080p60 regression in both modes is covered by the Step 2.5 manual
-DEGAUSS pair (RGBA and NV12 both clean, `docs/BASELINE.md`) and the
+DEGAUSS pair (RGBA and NV12 both clean, `docs/archive/BASELINE.md`) and the
 `flat-video`/`flat-video-rgba` playtest pair. (4) Discard/cancel/abort in
 NV12 mode, playtest build (harness default `useNv12:true`, confirmed by
 `format NV12` in each Geode log): `death-discard` **PASS (48 checks**, one
@@ -757,7 +757,7 @@ with NV12 on: captured ≥95% of sent, duplicated <1–5%, `video send` p50
 single-digit ms, `pbo copy` p50 <1 ms, bitrate in the tens of Mbps,
 `mpdecimate` distinct ≈ captured — was taken 2026-12-14 and **missed
 its criteria** (full lines in the Step 2.6-gate section of
-`docs/BASELINE.md`): one clean NV12 take, sent 2926, **captured 2543
+`docs/archive/BASELINE.md`): one clean NV12 take, sent 2926, **captured 2543
 (86.9%)**, duplicated 383 (13.1%), dropped 0; `video send` p50 2.559 ms
 and bitrate 79.56 Mbps pass easily, `mpdecimate` kept 2527 (99.4% of
 captured), but `pbo copy` p50 is 1.279 ms. That is ~52 unique fps at
@@ -768,7 +768,7 @@ Step 2.4 synthetic NV12 receive was 173 fps). Tier 2 therefore does
 **not** close on this take. Follow-ups: (a) a repeat 4K take with **Force TPS off** was REJECTED —
 captured fell to 55.2% and the user observed speed-up/slow-down A/V
 desync, so Force TPS on is required for correct 4K capture pacing
-(`docs/BASELINE.md`); (b) a bot-played **Hide Preview on** take reached
+(`docs/archive/BASELINE.md`); (b) a bot-played **Hide Preview on** take reached
 **94.1%** captured (173 duplicated, 5.9%), confirming preview-render
 GPU work contributed to the stalls but still missing the gate lines;
 (c) a bounded poll wait (3 ms) retested in the bot Hide-Preview
@@ -780,7 +780,7 @@ original gate configuration (human play, preview visible) captured
 **6173/6173 (100%), duplicated 0**, not-ready 1, no-free 0, `video
 send` p50 2.047 ms, `pbo copy` p50 1.023 ms, bitrate 65.51 Mbps,
 `mpdecimate` 6132 distinct (99.3% of captured) — every item-2
-criterion passes there (`docs/BASELINE.md`). **Gate revision:** item
+criterion passes there (`docs/archive/BASELINE.md`). **Gate revision:** item
 2's ≥95% line was written against DEGAUSS-class load. The evidence
 says the recorder pipeline is not the residual bound on DEGAUSS:
 captured rises 86.9% → 94.1% when the preview render is removed, and
