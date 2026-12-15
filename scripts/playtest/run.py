@@ -617,6 +617,57 @@ def compare_golden_frame(
     )
 
 
+def convert_rgba_dump_to_nv12(
+    rgba_dump: Path, out: Path, width: int, height: int, flip: bool = False
+) -> bool:
+    """Run swscale's RGBA->NV12 conversion on a raw dump (the old helper path)."""
+    vf = "vflip,format=nv12" if flip else "format=nv12"
+    try:
+        result = run_capture(
+            [
+                "ffmpeg", "-v", "error", "-y",
+                "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{width}x{height}",
+                "-i", str(rgba_dump),
+                "-vf", vf,
+                "-f", "rawvideo", str(out),
+            ],
+            timeout=120,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and out.is_file()
+
+
+def nv12_psnr(
+    test: Path, reference: Path, width: int, height: int
+) -> tuple[float, float, float, float] | None:
+    """Score two raw NV12 frames; returns (y, u, v, average) PSNR in dB."""
+    try:
+        result = run_capture(
+            [
+                "ffmpeg", "-hide_banner",
+                "-f", "rawvideo", "-pix_fmt", "nv12", "-s", f"{width}x{height}",
+                "-i", str(test),
+                "-f", "rawvideo", "-pix_fmt", "nv12", "-s", f"{width}x{height}",
+                "-i", str(reference),
+                "-filter_complex", "psnr",
+                "-f", "null", "-",
+            ],
+            timeout=120,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    match = re.search(
+        r"PSNR y:(\S+) u:(\S+) v:(\S+) average:(\S+)", result.stderr
+    )
+    if not match:
+        return None
+    try:
+        return tuple(float(value) for value in match.groups())  # type: ignore[return-value]
+    except ValueError:
+        return None
+
+
 def audio_peak_db(path: Path) -> float | None:
     try:
         result = run_capture(
@@ -781,6 +832,13 @@ def verify(
                 int(settings.get("queueDepth", -1)) == int(verify_cfg["queueDepth"]),
                 f"expected {verify_cfg['queueDepth']}, got {settings.get('queueDepth')}",
             )
+        for key in ("useNv12", "usePbo"):
+            if key in verify_cfg:
+                checks.add(
+                    f"report {key} setting",
+                    bool(settings.get(key)) is bool(verify_cfg[key]),
+                    f"expected {verify_cfg[key]}, got {settings.get(key)}",
+                )
         if "discards" in verify_cfg:
             expected_discards = int(verify_cfg["discards"])
             checks.add(
@@ -1075,6 +1133,75 @@ def verify(
                     float(golden_cfg.get("maxMeanError", 12.0)),
                 )
                 checks.add("golden frame comparison", ok, detail)
+            if "nv12Psnr" in verify_cfg:
+                # Step 2.5 plane-level gate: the mod dumped one rendered
+                # frame as raw RGBA plus its GPU-converted NV12 planes.
+                # Score the dump against swscale's conversion of the same
+                # RGBA frame (what the pre-NV12 helper path produced).
+                psnr_cfg = verify_cfg["nv12Psnr"]
+                if not isinstance(psnr_cfg, dict):
+                    psnr_cfg = {}
+                min_average = float(psnr_cfg.get("minAverageDb", 45.0))
+                report_settings = (report or {}).get("settings") or {}
+                dump_width = int(report_settings.get("width") or (video or {}).get("width", 0))
+                dump_height = int(report_settings.get("height") or (video or {}).get("height", 0))
+                rgba_dump = Path(str(output) + ".dump-rgba.raw")
+                nv12_dump = Path(str(output) + ".dump-nv12.raw")
+                checks.add("nv12 psnr dump files exist",
+                           rgba_dump.is_file() and nv12_dump.is_file(),
+                           f"{rgba_dump.name}, {nv12_dump.name}")
+                if rgba_dump.is_file() and nv12_dump.is_file() and dump_width > 0 and dump_height > 0:
+                    expected_rgba = dump_width * dump_height * 4
+                    expected_nv12 = dump_width * dump_height * 3 // 2
+                    checks.add(
+                        "nv12 psnr dump sizes",
+                        rgba_dump.stat().st_size == expected_rgba
+                        and nv12_dump.stat().st_size == expected_nv12,
+                        f"rgba={rgba_dump.stat().st_size}/{expected_rgba} "
+                        f"nv12={nv12_dump.stat().st_size}/{expected_nv12} at "
+                        f"{dump_width}x{dump_height}",
+                    )
+                    rgba_bytes = rgba_dump.read_bytes()
+                    checks.add(
+                        "nv12 psnr rgba dump is a real frame",
+                        bool(rgba_bytes) and max(rgba_bytes) - min(rgba_bytes) >= 32,
+                        f"min={min(rgba_bytes) if rgba_bytes else '-'} "
+                        f"max={max(rgba_bytes) if rgba_bytes else '-'}",
+                    )
+                    ref_nv12 = Path(str(output) + ".dump-ref.nv12")
+                    converted = convert_rgba_dump_to_nv12(
+                        rgba_dump, ref_nv12, dump_width, dump_height)
+                    checks.add("swscale reference conversion produced",
+                               converted and ref_nv12.stat().st_size == expected_nv12
+                               if converted else False,
+                               str(ref_nv12))
+                    if converted:
+                        scores = nv12_psnr(nv12_dump, ref_nv12, dump_width, dump_height)
+                        checks.add("nv12 plane PSNR computed", scores is not None)
+                        if scores is not None:
+                            y_db, u_db, v_db, avg_db = scores
+                            flipped_ref = Path(str(output) + ".dump-ref-flipped.nv12")
+                            flipped_avg = float("nan")
+                            if convert_rgba_dump_to_nv12(
+                                    rgba_dump, flipped_ref, dump_width, dump_height,
+                                    flip=True):
+                                flipped = nv12_psnr(
+                                    nv12_dump, flipped_ref, dump_width, dump_height)
+                                if flipped is not None:
+                                    flipped_avg = flipped[3]
+                            checks.add(
+                                "nv12 plane PSNR average",
+                                avg_db >= min_average,
+                                f"average={avg_db:.2f} dB (limit {min_average:.2f}), "
+                                f"y={y_db:.2f} u={u_db:.2f} v={v_db:.2f}; "
+                                f"flipped-reference average={flipped_avg:.2f} dB "
+                                f"(orientation diagnostic, not gated)",
+                            )
+                checks.add(
+                    "video color_range is tv",
+                    (video or {}).get("color_range") == "tv",
+                    f"color_range={(video or {}).get('color_range')}",
+                )
             if expected_audio:
                 peak = audio_peak_db(output)
                 checks.add("audio is not silent", peak is not None and peak > -60.0,

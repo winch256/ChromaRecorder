@@ -136,7 +136,10 @@ still unsupported.
      `glReadPixels`.
    The **Async PBO Readback** setting (`use-pbo`, default on) selects this path.
    With it off, or if pack-buffer setup fails, step 4 uses the synchronous
-   `glReadPixels(..., slot)` path unchanged.
+   `glReadPixels(..., slot)` path unchanged. The synchronous NV12 path also
+   hosts the playtest-only Step 2.5 paired dump (raw RGBA + NV12 of one
+   rendered frame next to the output, for offline plane-PSNR scoring against
+   swscale; no user setting can arm it).
 5. If every slot is still owned by the worker, the producer queues a tiny duplicate marker instead of capturing; the worker re-sends its latest frame from a dedicated swapped buffer with the next index. That buffer lets the worker release the ring slot immediately, so depth 1 still captures new frames whenever the worker catches up. A PBO frame that is not ready by the next tick also becomes a duplicate marker. Discards invalidate queued frames, the remembered frame, and any in-flight PBOs with a generation counter. Real frames and duplicate markers share one FIFO (`FrameQueue::m_ready`) in tick order, and `waitAsync()` pops only the front: a queued duplicate hold is never overtaken by a later real frame. This ordering is a correctness invariant, not an optimization target — the reverted Step 1.2 counter that prioritized real frames over pending duplicates compressed gameplay into the first ~39 s and left a frozen tail at EOF (see the Step 1.2 result in `docs/4K60-PERFORMANCE-PLAN.md`).
 6. The video and audio workers own separate sockets; no ffmpeg code runs in the game process. PCM is streamed continuously with a monotonic sample index instead of being paced by video frame index, so stalls cannot cause silence padding or dropped samples after capture begins. The helper writes each contiguous chunk to `/dev/shm` and muxes by sample timing without `-shortest`. Geode logs a final `Frame handoff: sent ...` line with frame and audio counters.
 7. `LevelInfoLayer`'s small top-left **REC** button sets a pending flag then calls vanilla `onPlay()`. `PlayLayer::onEnterTransitionDidFinish()` consumes it and calls `startRecording()`, with a `GJBaseGameLayer::update()` fallback in case the scene hook runs before `PlayLayer::get()` is set. The keybind instead resets `PlayLayer` to the start then records; pressing it again stops and finalizes the session.
@@ -195,6 +198,7 @@ Rate control stays fixed at CQP. `0` is not exposed for `-global_quality` becaus
 | Discard control fails | Helper sends a rejected ack or closes; mod stops capture and shows an error. |
 | PBO setup fails | One warning; capture falls back to synchronous `glReadPixels` for the session. The `use-pbo` setting is the manual opt-out. |
 | NV12 conversion setup fails | One warning with the reason (shader compile/link, incomplete FBO, odd dimensions, or GL error); the session is downgraded to RGBA before the handshake. The `nv12-readback` setting is the manual opt-out. |
+| NV12 PSNR dump fails (playtest only) | One warning; the dump is abandoned for the session and recording continues unaffected. |
 | ffmpeg exits non-zero | Helper sends reason + ffmpeg exit code and writes diagnostic `.status.json`/`.ffmpeg.log`; mod shows an error popup with the log path. |
 | Audio mux fails | Video encode result is discarded; helper reports the mux error and no partial MP4 is stored (diagnostic files may remain). |
 | GD crashes/quits | Hooks stop the session; helper's idle timeout cleans up orphans. |

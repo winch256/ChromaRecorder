@@ -22,6 +22,11 @@ namespace vaapi_recorder {
 /// Wine prefix cannot be determined are rejected.
 geode::Result<std::string> toSandboxPath(std::string_view path);
 
+/// Convert an absolute sandbox (Unix) path back into the `Z:\...` DOS path
+/// the Windows process itself must use to open it. The mod never opens Unix
+/// paths directly; this is only for in-process file writes (Step 2.5 dumps).
+std::string toDosPath(std::string_view unixPath);
+
 /// Read a value written by `scripts/install.sh` into
 /// `geode/config/<mod-id>/install-defaults.json`. Returns `nullopt` when the
 /// file or key is missing.

@@ -163,6 +163,8 @@ std::optional<std::string> currentWinePrefix() {
     return std::nullopt;
 }
 
+} // namespace
+
 std::string toDosPath(std::string_view unixPath) {
     std::string result = "Z:";
     result.reserve(unixPath.size() + 2);
@@ -171,8 +173,6 @@ std::string toDosPath(std::string_view unixPath) {
     }
     return result;
 }
-
-} // namespace
 
 std::optional<std::string> installDefault(std::string_view key) {
     if (!geode::Mod::get()) return std::nullopt;

@@ -11,8 +11,10 @@ gates plus the manual DEGAUSS 4K60/1080p takes; see the Step 1.4 result) —
 Tier 1 is closed as a mitigation tier and Tier 2 is next; sparse
 tick-indexed CFR is an optional Tier 2 refinement (Step 2.7). Steps 2.1–2.4
 complete 2026-12-14 (NV12 protocol flag, setting/plumbing, the mod GPU
-conversion pass, and helper NV12 acceptance; see the Step 2.4 result) — the
-Step 2.5 plane-level PSNR gate and the Step 2.6 manual DEGAUSS gates remain.
+conversion pass, and helper NV12 acceptance; see the Step 2.4 result); the
+Step 2.5 automated plane-level PSNR gate passed 2026-12-14 (60.37 dB
+average vs swscale; see the Step 2.5 result) — the manual DEGAUSS A/B half
+of Step 2.5 and the Step 2.6 gates remain.
 Written 2026-12-13 from
 the 1080p-vs-4K DEGAUSS log investigation (Geode logs
 `Geode 2026-12-13 12.31.37.log` = 1080p,
@@ -672,6 +674,48 @@ Step 2.6 (manual DEGAUSS gates) remain.
    unchanged in `ffprobe`.
 3. Only then keep the default-on; the setting remains as the escape
    hatch.
+
+**Result (2026-12-14): automated half complete — plane-level PSNR 60.37 dB
+average; the manual DEGAUSS A/B in item 2 remains for a human take (see
+below).** The dump is playtest-only, so shipped builds can never enable it:
+`SessionOverrides::debugDumpFrame` (job `record.debugDumpFrame`, default
+false) is the only input, and no mod setting feeds it. In the synchronous
+NV12 capture path (`RenderTexture::capture` — the path shares
+`runNv12Conversion()` and the plane layout with PBO readback, which the
+golden-frame playtests cover), the 60th captured frame (skipping the first
+second so the dump shows representative gameplay, not a startup frame)
+writes `<output>.dump-rgba.raw` (the scene RGBA readback, byte-identical
+to what an RGBA session sends the helper) and `<output>.dump-nv12.raw`
+(the GPU planes from that same render) next to the output, via a DOS path
+(`toDosPath`), logging `NV12 PSNR debug dump written`. The new
+`nv12-psnr` playtest case (1080p `auto_flat`, `useNv12:true`,
+`usePbo:false`, dump on, stop after 180 frames) verifies dump presence,
+exact sizes, and scores the NV12 dump against swscale's conversion of the
+RGBA dump (host ffmpeg `format=nv12`, confirmed byte-identical to explicit
+BT.601-limited conversion in an offline pre-check). Measured: **average
+60.37 dB (Y 63.61, U 55.82, V 59.40)** — above the >50 dB target, so this
+confirms matrix, range, 2×2 averaging, and orientation (a vertically
+flipped reference scores 20.49 dB against the same dump). The verifier
+gate is 45 dB average (this plan's investigate-below threshold): an
+offline simulation of the shader against swscale on harsh checker/noise
+content scored 47.0 dB, so ~45 dB is where a real conversion bug, not
+filter-weight differences, would show.
+
+End-to-end equivalents ran in the same playtest bottle: `auto-shader`
+(NV12, PBO) golden-frame mean RGB error **0.44** vs the new
+`auto-shader-rgba` mirror case at **0.43** (same committed reference,
+limit 18); `flat-video` (NV12 on) vs `flat-video-rgba` (off) file sizes
+differ by **+0.81%** and `auto-shader` vs its RGBA mirror by **+0.21%**,
+both pairs 444 frames at 60 fps with `color_range=tv` and unspecified
+matrix in `ffprobe` — inside item 2's ~2% statistics band. Still manual
+(item 2 as written, and the subjective hue scrub `docs/PLAYTEST.md`
+classifies as manual-only): record DEGAUSS at 1080p with
+`nv12-readback` off, then on, compare size/bitrate/`color_range`, and
+scrub both files for hue shift. Procedure recorded in `docs/TESTING.md`.
+Until that take pair passes, treat the default-on as provisionally gated
+on this automated evidence rather than fully closed. The dump stays in
+the tree under the playtest gate above (harmless in release builds: the
+only way to arm it is a playtest job override).
 
 ### Step 2.6 — Tier 2 acceptance gates
 

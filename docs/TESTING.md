@@ -281,6 +281,50 @@ the resulting video for orientation and shader/visual regressions.
 * Press stop while the log is still in `Recording`; confirm the last captured frame is not lost (`sent` covers `captured`) and the flush does not hang the game (the bounded wait is 100 ms).
 * Automated coverage: `./scripts/playtest/run.sh --case pbo-readback`, `--case pbo-disabled`, and `--case pbo-queue1-audio`.
 
+### NV12 quality equivalence check (Step 2.5)
+
+The GPU conversion must produce the same pixels swscale produced from the
+RGBA path (BT.601 limited), or the `nv12-readback` default-on is not safe.
+Two automated halves and one manual half:
+
+* **Plane level (automated, run this first):**
+  `./scripts/playtest/run.sh --case nv12-psnr` (first run of a playtest
+  build: add `--build --install`). The case forces synchronous readback
+  with NV12 on and `debugDumpFrame` armed; the mod writes the 60th
+  captured frame next to the MP4 as raw RGBA (`.dump-rgba.raw`) and raw
+  NV12 (`.dump-nv12.raw`) from the *same* rendered scene. The verifier
+  converts the RGBA dump with swscale (`format=nv12`, the pre-NV12 helper
+  conversion) and scores plane PSNR with ffmpeg's `psnr` filter. Gate:
+  average ≥ 45 dB (investigate below that — matrix, range, averaging, or
+  orientation); target > 50 dB. Measured 2026-12-14: **60.37 dB average
+  (Y 63.61 / U 55.82 / V 59.40)** at 1920×1080, with a flipped-reference
+  diagnostic at 20.49 dB confirming orientation. The dump is playtest-only
+  (no user setting can arm it) and uses the synchronous path, which shares
+  the conversion passes and plane layout with PBO readback;
+  `auto-shader` covers the PBO path end to end. To re-score a result
+  directory by hand (width/height from its `report.json`):
+  ```sh
+  D=<result dir>; W=1920; H=1080
+  ffmpeg -v error -y -f rawvideo -pix_fmt rgba -s ${W}x${H} -i "$D"/*.dump-rgba.raw \
+    -vf format=nv12 -f rawvideo "$D/manual-ref.nv12"
+  ffmpeg -hide_banner -f rawvideo -pix_fmt nv12 -s ${W}x${H} -i "$D"/*.dump-nv12.raw \
+    -f rawvideo -pix_fmt nv12 -s ${W}x${H} -i "$D/manual-ref.nv12" \
+    -filter_complex psnr -f null -
+  ```
+* **End-to-end statistics (automated):** `./scripts/playtest/run.sh
+  --case auto-shader` (NV12 on) and `--case auto-shader-rgba` (off) must
+  both pass the same golden frame (measured mean RGB error 0.44 vs 0.43,
+  limit 18), and `--case flat-video` vs `--case flat-video-rgba` outputs
+  must probe within ~2% on file size/video bitrate (measured +0.81%),
+  same frame count, `color_range=tv` in both. Do not compare the two
+  encodes pixel-by-pixel: AV1 decisions diverge on ±1 LSB input
+  differences, so compare statistics, per the plan.
+* **Manual DEGAUSS A/B (still required):** record DEGAUSS at 1080p60
+  twice with identical settings except **NV12 GPU Readback** off then on.
+  Compare `ffprobe` size/bitrate (within ~2%), confirm `color_range=tv`
+  in both, and scrub both files for hue shift. The plane-level gate
+  passing does not replace the visual scrub.
+
 ### State ownership checks
 
 * Complete a level, return to the level info screen, and record a different
