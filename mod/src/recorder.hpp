@@ -61,12 +61,12 @@ struct RecorderSettings : StreamSettings {
     // Opt-out for the asynchronous pixel-pack-buffer readback path. When false
     // (or when PBO setup fails) capture falls back to synchronous glReadPixels.
     bool usePbo = true;
-    // Opt-out for NV12 GPU readback (Step 2.2 plumbing; the GPU conversion
-    // pass itself lands in Step 2.3). When true, buildRecorderSettings sets
-    // the protocol Nv12 handshake flag and frame sizes follow it
-    // (width*height*3/2 instead of RGBA width*height*4). Recorder::start
-    // downgrades the session to RGBA before the handshake if NV12 setup in
-    // RenderTexture::begin fails or is unavailable.
+    // Opt-out for NV12 GPU readback (Step 2.2 plumbing; GPU conversion pass
+    // in Step 2.3). When true, buildRecorderSettings sets the protocol Nv12
+    // handshake flag and frame sizes follow it (width*height*3/2 instead of
+    // RGBA width*height*4). Recorder::start downgrades the session to RGBA
+    // before the handshake if NV12 setup in RenderTexture::begin fails or
+    // is unavailable.
     bool useNv12 = true;
     // Cached with the session so per-frame hooks never query Mod settings.
     double endscreenSeconds = 3.4;

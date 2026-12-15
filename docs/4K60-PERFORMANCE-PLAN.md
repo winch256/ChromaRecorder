@@ -9,7 +9,10 @@ default 3 → 8, PBO ring 3 → 5, on the post-1.1 DEGAUSS evidence; see the
 Step 1.3 result). Step 1.4 mitigation gates complete 2026-12-14 (host-side
 gates plus the manual DEGAUSS 4K60/1080p takes; see the Step 1.4 result) —
 Tier 1 is closed as a mitigation tier and Tier 2 is next; sparse
-tick-indexed CFR is an optional Tier 2 refinement (Step 2.7).
+tick-indexed CFR is an optional Tier 2 refinement (Step 2.7). Steps 2.1–2.3
+complete 2026-12-14 (NV12 protocol flag, setting/plumbing, and the mod GPU
+conversion pass; see the Step 2.3 result) — the Step 2.5 plane-level PSNR
+gate and the Step 2.6 manual DEGAUSS gates remain.
 Written 2026-12-13 from
 the 1080p-vs-4K DEGAUSS log investigation (Geode logs
 `Geode 2026-12-13 12.31.37.log` = 1080p,
@@ -564,6 +567,49 @@ log like the existing PBO-setup-failure warning):
    *before* the handshake: attempt NV12 setup in `Recorder::start`
    where `RenderTexture::begin` already runs pre-handshake, and clear
    the flag/settings if setup failed).
+
+**Result (2026-12-14): complete — conversion pass implemented in
+`RenderTexture`; the Step 2.5 PSNR gate and Step 2.6 manual DEGAUSS gates
+remain.** `begin()` now attempts setup before the PBO ring is allocated:
+`GL_R8` Y (full size) and `GL_RG8` UV (half size) FBO targets, two
+`#version 120` programs over one fullscreen-triangle VAO (attribute 0),
+and the exact BT.601 limited coefficients above (Y sampled per texel; UV
+from the four texels at ±half-texel offsets around the UV texel center,
+averaged before conversion). One deliberate deviation from the sketch
+wording: the UV fragment writes Cb to R and Cr to G (not "Cb in G, Cr in
+B"), because the `GL_RG8` target is read back as `GL_RG`, and that byte
+order *is* NV12's interleaved Cb,Cr plane — an RGBA-style G/B write would
+lose Cr. Orientation uses the natural mapping (`v_uv = position*0.5+0.5`):
+plane row 0 samples scene-texture v≈0, which is framebuffer y=0, i.e.
+exactly the row order the RGBA `glReadPixels` path produces (the inverted
+capture projection is already baked into the scene texture). Each pass
+saves/restores program, VAO, FBO, viewport, texture unit 0, active
+texture, and blend/depth/stencil/scissor/dither/cull state. Readback:
+sync path reads Y then UV directly into the slot; the PBO path gains a
+second `uvBuffer` per slot, issues both plane `glReadPixels` after the
+conversions under one fence, and `copyPbo` copies Y+UV with two
+`glGetBufferSubData` calls timed together into `pboCopy`. Any failure
+(shader compile/link, incomplete FBO, odd dimensions — already forced
+even by `buildRecorderSettings` — or a setup GL error) logs one warning
+with the reason, destroys the partial resources, and leaves
+`m_nv12Active` false so the Step 2.2 downgrade runs the RGBA paths
+unchanged; a PBO-ring failure alone does not deactivate NV12 (the sync
+two-plane readback still works).
+
+Verification: release mod builds clean; `./scripts/run-helper-tests.sh`
+**19 pass / 0 fail** (helper untouched). In-game playtests in the
+dedicated bottle (playtest build; release artifact restored afterwards):
+`auto-shader` **PASS (43 checks)** with `format NV12`, `readback PBO
+async`, and its golden-frame comparison at **mean RGB error 0.44**
+(limit 18) — that exercises orientation and Cb/Cr order end-to-end
+through the VAAPI encode, though it is not the Step 2.5 plane-level PSNR
+check; `pbo-readback` **PASS (50 checks)** (444 polls, 443 copies, 0 copy
+failures; `pbo copy` p50 0.287 ms at 1080p); `pbo-disabled` **PASS (49
+checks)** (sync NV12 `readback` p50 0.959 ms at 1080p, conversion
+included); and a temporary `useNv12:false` case **PASS** with `format
+RGBA`, confirming the restructured RGBA fence path (case file removed
+afterwards). Setup log on this machine: `NV12 GPU conversion ready` under
+GL 4.6 compatibility / Mesa 26.2.7 / RX 7700 XT, with no fallback warning.
 
 ### Step 2.4 — Helper: accept NV12, drop the CPU conversion
 

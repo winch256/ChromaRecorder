@@ -114,7 +114,7 @@ still unsupported.
 
 ## Capture path (adapted from EclipseMenu)
 
-1. `start()` allocates a bounded ring of `Frame Queue Depth` RGBA buffers (default 8), an FBO with an RGBA8 texture, and (when `use-pbo` is on) a 5-buffer pixel-pack-buffer ring. It returns as soon as that main-thread preparation is done; the helper launch and socket handshake run on the lifecycle worker. Frames are not captured until the session reaches `Recording`.
+1. `start()` allocates a bounded ring of `Frame Queue Depth` pixel buffers (default 8; RGBA-sized, or NV12-sized when the `nv12-readback` conversion setup succeeds), an FBO with an RGBA8 scene texture, and (when `use-pbo` is on) a 5-buffer pixel-pack-buffer ring (NV12 slots hold separate Y and UV pack buffers). NV12 sessions additionally hold full-size Y (`GL_R8`) and half-size UV (`GL_RG8`) conversion targets plus two `#version 120` fullscreen-triangle programs; the effective format is decided by that setup before the queue is allocated or the handshake completes, so a failure downgrades the whole session to RGBA. It returns as soon as that main-thread preparation is done; the helper launch and socket handshake run on the lifecycle worker. Frames are not captured until the session reaches `Recording`.
 2. If **Record Game Audio** is enabled, `AudioCapture` attaches a pass-through custom DSP to FMOD's master channel group. It copies audio unchanged to the speakers and publishes the final stereo mix into a 16-second lock-free `AudioQueue` ring without allocating or blocking on the audio thread. The audio worker stays gated until the first real video frame is published; at that point the ring is cleared at the producer's current head, so startup pre-roll is discarded and sample 0 matches video frame 0.
 3. A `CCDirectorDelegate` replaces `updateProjection()` so the FBO render uses an inverted-Y orthographic projection; combined with `glReadPixels`' bottom-up rows, the video ends up upright.
 4. On each output frame tick (`GJBaseGameLayer::update`):
@@ -123,9 +123,15 @@ still unsupported.
      publish that slot (otherwise queue a duplicate marker),
    * render `PlayLayer` into the FBO (a queue slot is reserved only when a
      completed PBO is copied),
-   * `glReadPixels(..., GL_RGBA, GL_UNSIGNED_BYTE, nullptr)` with the next PBO
-     bound, insert `glFenceSync`, and `glFlush` so the GPU can work on it while
-     the game continues,
+   * in NV12 mode, two conversion passes first (BT.601 limited-range Y at full
+     resolution, UV at half resolution from the averaged 2x2 block) render the
+     scene texture into the Y/UV targets — the natural quad mapping keeps
+     plane row 0 identical to the RGBA `glReadPixels` row 0 — then
+     `glReadPixels` issues per plane (`GL_RED` for Y, `GL_RG` for UV, whose
+     byte pairs are NV12's interleaved Cb,Cr) into the slot's pack buffers;
+     in RGBA mode a single `glReadPixels(..., GL_RGBA, GL_UNSIGNED_BYTE, nullptr)`
+     with the next PBO bound. Either way: insert one `glFenceSync` after the
+     readback(s) and `glFlush` so the GPU can work on it while the game continues,
    * the frame is collected on a later tick, so the game thread never waits for
      `glReadPixels`.
    The **Async PBO Readback** setting (`use-pbo`, default on) selects this path.
@@ -188,6 +194,7 @@ Rate control stays fixed at CQP. `0` is not exposed for `-global_quality` becaus
 | Abort before PCM handshake | Helper watches the video socket while waiting for audio and exits silently, leaving no MP4, status, or log artifacts. |
 | Discard control fails | Helper sends a rejected ack or closes; mod stops capture and shows an error. |
 | PBO setup fails | One warning; capture falls back to synchronous `glReadPixels` for the session. The `use-pbo` setting is the manual opt-out. |
+| NV12 conversion setup fails | One warning with the reason (shader compile/link, incomplete FBO, odd dimensions, or GL error); the session is downgraded to RGBA before the handshake. The `nv12-readback` setting is the manual opt-out. |
 | ffmpeg exits non-zero | Helper sends reason + ffmpeg exit code and writes diagnostic `.status.json`/`.ffmpeg.log`; mod shows an error popup with the log path. |
 | Audio mux fails | Video encode result is discarded; helper reports the mux error and no partial MP4 is stored (diagnostic files may remain). |
 | GD crashes/quits | Hooks stop the session; helper's idle timeout cleans up orphans. |

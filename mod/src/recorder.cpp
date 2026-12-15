@@ -394,11 +394,11 @@ uint8_t* FrameQueue::lastFrameData() {
 
 class Recorder::RenderTexture {
 public:
-    // `useNv12` is the session's requested pixel format (Step 2.2). The GPU
-    // conversion pass that makes NV12 frames real lands in Step 2.3; until
-    // begin() sets m_nv12Active, this texture only ever produces RGBA, and
-    // frameBytes() follows the effective format so PBO/sync readback sizes
-    // can never disagree with the queue slots or the handshake flag.
+    // `useNv12` is the session's requested pixel format (Step 2.2). begin()
+    // attempts the GPU RGBA->NV12 conversion setup (Step 2.3) and sets
+    // m_nv12Active only when it succeeds; frameBytes() follows that effective
+    // format so PBO/sync readback sizes can never disagree with the queue
+    // slots or the handshake flag.
     RenderTexture(uint32_t width, uint32_t height, bool useNv12)
         : m_width(width), m_height(height), m_useNv12(useNv12) {}
 
@@ -432,19 +432,22 @@ public:
         glBindRenderbuffer(GL_RENDERBUFFER, m_oldRBO);
         glBindFramebuffer(GL_FRAMEBUFFER, m_oldFBO);
 
-        // Step 2.3 adds the NV12 conversion targets/shaders here and sets
-        // m_nv12Active only when that setup succeeds. Until then NV12 stays
-        // inactive and Recorder::start downgrades the session to RGBA before
-        // allocating the queue or completing the handshake (Step 2.3
-        // failure handling). frameBytes() below reads m_nv12Active, so the
-        // PBO ring created here is sized for the effective format.
+        // Attempt the NV12 conversion targets/programs before allocating
+        // anything sized by format (Step 2.3 failure handling): on any setup
+        // failure createNv12Resources() logs once, cleans up, and leaves
+        // m_nv12Active false, so Recorder::start downgrades the session to
+        // RGBA before allocating the queue or completing the handshake.
+        // frameBytes() reads m_nv12Active, so the PBO ring created next is
+        // sized for the effective format.
         m_nv12Active = false;
+        if (m_useNv12) m_nv12Active = createNv12Resources();
 
         if (usePbo) m_pboActive = createPboRing();
     }
 
     void end() {
         destroyPboRing();
+        destroyNv12Resources();
         if (m_texture) glDeleteTextures(1, &m_texture);
         if (m_fbo) glDeleteFramebuffers(1, &m_fbo);
         m_texture = 0;
@@ -484,7 +487,26 @@ public:
 
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
         auto readbackBegin = readbackTiming ? Clock::now() : Clock::time_point{};
-        glReadPixels(0, 0, m_width, m_height, GL_RGBA, GL_UNSIGNED_BYTE, buffer);
+        if (m_nv12Active) {
+            // Convert the scene texture just rendered, then read the two
+            // NV12 planes straight into the queue slot. runNv12Conversion()
+            // restores the scene FBO binding before returning.
+            runNv12Conversion();
+            GLint oldPbo = 0;
+            glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &oldPbo);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+            glBindFramebuffer(GL_FRAMEBUFFER, m_yFbo);
+            glViewport(0, 0, m_width, m_height);
+            glReadPixels(0, 0, m_width, m_height, GL_RED, GL_UNSIGNED_BYTE, buffer);
+            glBindFramebuffer(GL_FRAMEBUFFER, m_uvFbo);
+            glViewport(0, 0, static_cast<GLsizei>(m_width / 2), static_cast<GLsizei>(m_height / 2));
+            glReadPixels(0, 0, static_cast<GLsizei>(m_width / 2), static_cast<GLsizei>(m_height / 2),
+                         GL_RG, GL_UNSIGNED_BYTE,
+                         buffer + static_cast<size_t>(m_width) * m_height);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, oldPbo);
+        } else {
+            glReadPixels(0, 0, m_width, m_height, GL_RGBA, GL_UNSIGNED_BYTE, buffer);
+        }
         if (readbackTiming) readbackTiming->record(Clock::now() - readbackBegin);
 
         glBindFramebuffer(GL_FRAMEBUFFER, m_oldFBO);
@@ -513,10 +535,26 @@ public:
 
         GLint oldPbo = 0;
         glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &oldPbo);
-        glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.buffer);
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
         auto readbackBegin = readbackTiming ? Clock::now() : Clock::time_point{};
-        glReadPixels(0, 0, m_width, m_height, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        if (m_nv12Active) {
+            // Convert first, then issue both plane readbacks into the slot's
+            // two pack buffers. The single fence below is inserted after the
+            // second glReadPixels, so it covers the conversion passes too.
+            runNv12Conversion();
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.buffer);
+            glBindFramebuffer(GL_FRAMEBUFFER, m_yFbo);
+            glViewport(0, 0, m_width, m_height);
+            glReadPixels(0, 0, m_width, m_height, GL_RED, GL_UNSIGNED_BYTE, nullptr);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.uvBuffer);
+            glBindFramebuffer(GL_FRAMEBUFFER, m_uvFbo);
+            glViewport(0, 0, static_cast<GLsizei>(m_width / 2), static_cast<GLsizei>(m_height / 2));
+            glReadPixels(0, 0, static_cast<GLsizei>(m_width / 2), static_cast<GLsizei>(m_height / 2),
+                         GL_RG, GL_UNSIGNED_BYTE, nullptr);
+        } else {
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.buffer);
+            glReadPixels(0, 0, m_width, m_height, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        }
         pbo.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
         if (!pbo.fence) {
             // Fence creation can fail under an out-of-memory/GL error. Finish
@@ -598,11 +636,26 @@ public:
         if (buffer && bufferSize >= bytes) {
             GLint oldPbo = 0;
             glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &oldPbo);
-            glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.buffer);
             auto copyBegin = copyTiming ? Clock::now() : Clock::time_point{};
-            glGetBufferSubData(GL_PIXEL_PACK_BUFFER, 0,
-                               static_cast<GLsizeiptr>(bytes), buffer);
-            GLenum error = glGetError();
+            GLenum error = GL_NO_ERROR;
+            if (m_nv12Active) {
+                // Two sub-data copies (Y, then UV) timed together into
+                // pboCopy, matching the sync path's plane layout.
+                const size_t yBytes = static_cast<size_t>(m_width) * m_height;
+                glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.buffer);
+                glGetBufferSubData(GL_PIXEL_PACK_BUFFER, 0,
+                                   static_cast<GLsizeiptr>(yBytes), buffer);
+                error = glGetError();
+                glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.uvBuffer);
+                glGetBufferSubData(GL_PIXEL_PACK_BUFFER, 0,
+                                   static_cast<GLsizeiptr>(bytes - yBytes), buffer + yBytes);
+                if (error == GL_NO_ERROR) error = glGetError();
+            } else {
+                glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.buffer);
+                glGetBufferSubData(GL_PIXEL_PACK_BUFFER, 0,
+                                   static_cast<GLsizeiptr>(bytes), buffer);
+                error = glGetError();
+            }
             ok = error == GL_NO_ERROR;
             if (!ok && m_copyFailureLogs < 3) {
                 geode::log::warn("PBO copy failed (GL error {:#x})",
@@ -627,7 +680,10 @@ private:
     static constexpr size_t kPboCount = 5;
 
     struct PboSlot {
+        // NV12 splits the slot: `buffer` holds Y, `uvBuffer` holds the
+        // interleaved UV plane. RGBA uses only `buffer` (uvBuffer stays 0).
         GLuint buffer = 0;
+        GLuint uvBuffer = 0;
         GLsync fence = nullptr;
         uint64_t generation = 0;
         uint64_t sequence = 0;
@@ -661,8 +717,23 @@ private:
                 return false;
             }
             glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.buffer);
-            glBufferData(GL_PIXEL_PACK_BUFFER,
-                         static_cast<GLsizeiptr>(frameBytes()), nullptr, GL_STREAM_READ);
+            if (m_nv12Active) {
+                const size_t yBytes = static_cast<size_t>(m_width) * m_height;
+                glBufferData(GL_PIXEL_PACK_BUFFER,
+                             static_cast<GLsizeiptr>(yBytes), nullptr, GL_STREAM_READ);
+                glGenBuffers(1, &pbo.uvBuffer);
+                if (!pbo.uvBuffer) {
+                    glBindBuffer(GL_PIXEL_PACK_BUFFER, oldPbo);
+                    destroyPboRing();
+                    return false;
+                }
+                glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.uvBuffer);
+                glBufferData(GL_PIXEL_PACK_BUFFER,
+                             static_cast<GLsizeiptr>(yBytes / 2), nullptr, GL_STREAM_READ);
+            } else {
+                glBufferData(GL_PIXEL_PACK_BUFFER,
+                             static_cast<GLsizeiptr>(frameBytes()), nullptr, GL_STREAM_READ);
+            }
         }
         glBindBuffer(GL_PIXEL_PACK_BUFFER, oldPbo);
         if (glGetError() != GL_NO_ERROR) {
@@ -676,6 +747,7 @@ private:
         for (auto& pbo : m_pbo) {
             if (pbo.fence) glDeleteSync(pbo.fence);
             if (pbo.buffer) glDeleteBuffers(1, &pbo.buffer);
+            if (pbo.uvBuffer) glDeleteBuffers(1, &pbo.uvBuffer);
             pbo = {};
         }
         m_pboActive = false;
@@ -691,12 +763,377 @@ private:
         pbo.pending = false;
     }
 
+    // --- NV12 GPU conversion (Step 2.3) ---
+    //
+    // Two fullscreen-triangle passes sample the finished scene texture into
+    // separate FBOs: Y at full resolution and UV at half resolution from the
+    // averaged 2x2 block ahead of it. Both use BT.601 limited-range
+    // coefficients (Y 16..235, chroma 16..240), matching the swscale
+    // RGBA->NV12 conversion the helper used to perform (Plan section 3.1).
+    // The natural quad mapping (uv = position*0.5+0.5) keeps plane row 0
+    // equal to the RGBA glReadPixels row 0, because scene-texture v=0 is
+    // framebuffer y=0; the inverted capture projection therefore makes the
+    // NV12 planes come out upright exactly like the RGBA path. Step 2.5
+    // verifies orientation and color empirically before default-on is kept.
+    bool createNv12Resources() {
+        if (m_width % 2 != 0 || m_height % 2 != 0) {
+            geode::log::warn(
+                "NV12 GPU conversion setup failed (odd dimensions {}x{}); "
+                "falling back to RGBA readback",
+                m_width, m_height);
+            return false;
+        }
+        // Clear stale errors so setup only reports failures caused here.
+        while (glGetError() != GL_NO_ERROR) {}
+
+        GLint oldFbo = 0;
+        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &oldFbo);
+        GLint oldVao = 0;
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &oldVao);
+        GLint oldArrayBuffer = 0;
+        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &oldArrayBuffer);
+        GLint oldProgram = 0;
+        glGetIntegerv(GL_CURRENT_PROGRAM, &oldProgram);
+        GLint oldActiveTexture = 0;
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &oldActiveTexture);
+        glActiveTexture(GL_TEXTURE0);
+        GLint oldTexture0 = 0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &oldTexture0);
+
+        auto restoreState = [&] {
+            glBindFramebuffer(GL_FRAMEBUFFER, oldFbo);
+            glBindVertexArray(oldVao);
+            glBindBuffer(GL_ARRAY_BUFFER, oldArrayBuffer);
+            glUseProgram(oldProgram);
+            glBindTexture(GL_TEXTURE_2D, oldTexture0);
+            glActiveTexture(oldActiveTexture);
+        };
+
+        GLuint vertexShader = 0;
+        GLuint yFragmentShader = 0;
+        GLuint uvFragmentShader = 0;
+        std::string failure;
+        auto fail = [&](std::string const& reason) {
+            if (vertexShader) glDeleteShader(vertexShader);
+            if (yFragmentShader) glDeleteShader(yFragmentShader);
+            if (uvFragmentShader) glDeleteShader(uvFragmentShader);
+            destroyNv12Resources();
+            restoreState();
+            geode::log::warn(
+                "NV12 GPU conversion setup failed ({}); falling back to RGBA readback",
+                reason);
+            return false;
+        };
+
+        auto makeTarget = [&](GLuint& texture, GLuint& fbo, uint32_t w, uint32_t h,
+                              GLint internalFormat, GLenum format, const char* label) {
+            glGenTextures(1, &texture);
+            if (!texture) {
+                failure = std::string(label) + " texture creation failed";
+                return false;
+            }
+            glBindTexture(GL_TEXTURE_2D, texture);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexImage2D(GL_TEXTURE_2D, 0, internalFormat,
+                         static_cast<GLsizei>(w), static_cast<GLsizei>(h), 0,
+                         format, GL_UNSIGNED_BYTE, nullptr);
+            glGenFramebuffers(1, &fbo);
+            if (!fbo) {
+                failure = std::string(label) + " framebuffer creation failed";
+                return false;
+            }
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                   GL_TEXTURE_2D, texture, 0);
+            if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+                failure = std::string(label) + " framebuffer incomplete";
+                return false;
+            }
+            return true;
+        };
+
+        if (!makeTarget(m_yTexture, m_yFbo, m_width, m_height, GL_R8, GL_RED, "Y")) {
+            return fail(failure);
+        }
+        if (!makeTarget(m_uvTexture, m_uvFbo, m_width / 2, m_height / 2, GL_RG8, GL_RG, "UV")) {
+            return fail(failure);
+        }
+
+        static constexpr const char* kVertexShader = R"(
+#version 120
+attribute vec2 a_position;
+varying vec2 v_uv;
+void main() {
+    v_uv = a_position * 0.5 + 0.5;
+    gl_Position = vec4(a_position, 0.0, 1.0);
+}
+)";
+        // BT.601 limited: Y = 16/255 + 0.25679R + 0.50413G + 0.09790B.
+        static constexpr const char* kYFragmentShader = R"(
+#version 120
+varying vec2 v_uv;
+uniform sampler2D u_scene;
+void main() {
+    vec3 rgb = texture2D(u_scene, v_uv).rgb;
+    float y = 0.0627451 + 0.25679 * rgb.r + 0.50413 * rgb.g + 0.09790 * rgb.b;
+    gl_FragColor = vec4(y, y, y, 1.0);
+}
+)";
+        // Average the 2x2 source block (texel centers are half a texel from
+        // this UV texel's center), then BT.601 limited chroma:
+        // Cb = 128/255 - 0.14822R - 0.29099G + 0.43921B,
+        // Cr = 128/255 + 0.43921R - 0.36779G - 0.07137B.
+        // Cb goes to R and Cr to G so GL_RG readback yields NV12's
+        // interleaved Cb,Cr byte pairs directly.
+        static constexpr const char* kUvFragmentShader = R"(
+#version 120
+varying vec2 v_uv;
+uniform vec2 u_texelSize;
+uniform sampler2D u_scene;
+void main() {
+    vec2 halfTexel = u_texelSize * 0.5;
+    vec3 c0 = texture2D(u_scene, v_uv + vec2(-halfTexel.x, -halfTexel.y)).rgb;
+    vec3 c1 = texture2D(u_scene, v_uv + vec2( halfTexel.x, -halfTexel.y)).rgb;
+    vec3 c2 = texture2D(u_scene, v_uv + vec2(-halfTexel.x,  halfTexel.y)).rgb;
+    vec3 c3 = texture2D(u_scene, v_uv + vec2( halfTexel.x,  halfTexel.y)).rgb;
+    vec3 rgb = (c0 + c1 + c2 + c3) * 0.25;
+    float cb = 0.5019608 - 0.14822 * rgb.r - 0.29099 * rgb.g + 0.43921 * rgb.b;
+    float cr = 0.5019608 + 0.43921 * rgb.r - 0.36779 * rgb.g - 0.07137 * rgb.b;
+    gl_FragColor = vec4(cb, cr, 0.0, 1.0);
+}
+)";
+
+        auto shaderLog = [](GLuint shader) {
+            GLint length = 0;
+            glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &length);
+            if (length <= 1) return std::string{};
+            std::vector<char> buffer(static_cast<size_t>(length));
+            glGetShaderInfoLog(shader, length, nullptr, buffer.data());
+            return std::string(buffer.data());
+        };
+        auto programLog = [](GLuint program) {
+            GLint length = 0;
+            glGetProgramiv(program, GL_INFO_LOG_LENGTH, &length);
+            if (length <= 1) return std::string{};
+            std::vector<char> buffer(static_cast<size_t>(length));
+            glGetProgramInfoLog(program, length, nullptr, buffer.data());
+            return std::string(buffer.data());
+        };
+        auto compileShader = [&](GLenum type, const char* source, GLuint& shader,
+                                 const char* label) {
+            shader = glCreateShader(type);
+            if (!shader) {
+                failure = std::string(label) + " shader creation failed";
+                return false;
+            }
+            glShaderSource(shader, 1, &source, nullptr);
+            glCompileShader(shader);
+            GLint compiled = GL_FALSE;
+            glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
+            if (compiled == GL_FALSE) {
+                failure = std::string(label) + " shader compile failed: " + shaderLog(shader);
+                return false;
+            }
+            return true;
+        };
+        auto linkProgram = [&](GLuint vertex, GLuint fragment, GLuint& program,
+                               const char* label) {
+            program = glCreateProgram();
+            if (!program) {
+                failure = std::string(label) + " program creation failed";
+                return false;
+            }
+            glAttachShader(program, vertex);
+            glAttachShader(program, fragment);
+            glBindAttribLocation(program, 0, "a_position");
+            glLinkProgram(program);
+            GLint linked = GL_FALSE;
+            glGetProgramiv(program, GL_LINK_STATUS, &linked);
+            if (linked == GL_FALSE) {
+                failure = std::string(label) + " program link failed: " + programLog(program);
+                return false;
+            }
+            return true;
+        };
+
+        if (!compileShader(GL_VERTEX_SHADER, kVertexShader, vertexShader, "vertex")) {
+            return fail(failure);
+        }
+        if (!compileShader(GL_FRAGMENT_SHADER, kYFragmentShader, yFragmentShader, "Y")) {
+            return fail(failure);
+        }
+        if (!linkProgram(vertexShader, yFragmentShader, m_yProgram, "Y")) {
+            return fail(failure);
+        }
+        glDeleteShader(yFragmentShader);
+        yFragmentShader = 0;
+        if (!compileShader(GL_FRAGMENT_SHADER, kUvFragmentShader, uvFragmentShader, "UV")) {
+            return fail(failure);
+        }
+        if (!linkProgram(vertexShader, uvFragmentShader, m_uvProgram, "UV")) {
+            return fail(failure);
+        }
+        glDeleteShader(vertexShader);
+        vertexShader = 0;
+        glDeleteShader(uvFragmentShader);
+        uvFragmentShader = 0;
+
+        glGenVertexArrays(1, &m_quadVao);
+        if (!m_quadVao) return fail("fullscreen-triangle VAO creation failed");
+        glBindVertexArray(m_quadVao);
+        glGenBuffers(1, &m_quadVbo);
+        if (!m_quadVbo) return fail("fullscreen-triangle VBO creation failed");
+        constexpr GLfloat kTriangle[] = {-1.f, -1.f, 3.f, -1.f, -1.f, 3.f};
+        glBindBuffer(GL_ARRAY_BUFFER, m_quadVbo);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(kTriangle), kTriangle, GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+        glBindVertexArray(0);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+        glUseProgram(m_yProgram);
+        m_ySceneLocation = glGetUniformLocation(m_yProgram, "u_scene");
+        if (m_ySceneLocation >= 0) glUniform1i(m_ySceneLocation, 0);
+        glUseProgram(m_uvProgram);
+        m_uvSceneLocation = glGetUniformLocation(m_uvProgram, "u_scene");
+        if (m_uvSceneLocation >= 0) glUniform1i(m_uvSceneLocation, 0);
+        m_uvTexelSizeLocation = glGetUniformLocation(m_uvProgram, "u_texelSize");
+        if (m_uvTexelSizeLocation >= 0) {
+            glUniform2f(m_uvTexelSizeLocation,
+                        1.f / static_cast<float>(m_width),
+                        1.f / static_cast<float>(m_height));
+        }
+
+        GLenum error = glGetError();
+        if (error != GL_NO_ERROR) {
+            return fail("GL error " + std::to_string(error) + " during setup");
+        }
+
+        restoreState();
+        m_nv12Active = true;
+        geode::log::debug(
+            "NV12 GPU conversion ready: Y {}x{}, UV {}x{} (GL_R8/GL_RG8)",
+            m_width, m_height, m_width / 2, m_height / 2);
+        return true;
+    }
+
+    void destroyNv12Resources() {
+        if (m_yProgram) glDeleteProgram(m_yProgram);
+        if (m_uvProgram) glDeleteProgram(m_uvProgram);
+        if (m_quadVao) glDeleteVertexArrays(1, &m_quadVao);
+        if (m_quadVbo) glDeleteBuffers(1, &m_quadVbo);
+        if (m_yTexture) glDeleteTextures(1, &m_yTexture);
+        if (m_uvTexture) glDeleteTextures(1, &m_uvTexture);
+        if (m_yFbo) glDeleteFramebuffers(1, &m_yFbo);
+        if (m_uvFbo) glDeleteFramebuffers(1, &m_uvFbo);
+        m_yProgram = 0;
+        m_uvProgram = 0;
+        m_quadVao = 0;
+        m_quadVbo = 0;
+        m_yTexture = 0;
+        m_uvTexture = 0;
+        m_yFbo = 0;
+        m_uvFbo = 0;
+        m_ySceneLocation = -1;
+        m_uvSceneLocation = -1;
+        m_uvTexelSizeLocation = -1;
+        m_nv12Active = false;
+    }
+
+    /// Runs both conversion passes over the scene texture. Entered with the
+    /// scene FBO bound (just rendered); restores every piece of GL state it
+    /// touches, including the scene FBO binding. Per-frame cost is one
+    /// fullscreen triangle per plane; blend/depth/cull are disabled so the
+    /// passes write exact texel values.
+    void runNv12Conversion() {
+        if (!m_nv12Active || !m_yProgram || !m_uvProgram || !m_quadVao || !m_texture) return;
+
+        GLint oldProgram = 0;
+        glGetIntegerv(GL_CURRENT_PROGRAM, &oldProgram);
+        GLint oldVao = 0;
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &oldVao);
+        GLint oldFbo = 0;
+        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &oldFbo);
+        std::array<GLint, 4> oldViewport{};
+        glGetIntegerv(GL_VIEWPORT, oldViewport.data());
+        GLint oldActiveTexture = 0;
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &oldActiveTexture);
+        glActiveTexture(GL_TEXTURE0);
+        GLint oldTexture0 = 0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &oldTexture0);
+        glBindTexture(GL_TEXTURE_2D, m_texture);
+
+        const bool blendEnabled = glIsEnabled(GL_BLEND) != 0;
+        const bool depthEnabled = glIsEnabled(GL_DEPTH_TEST) != 0;
+        const bool stencilEnabled = glIsEnabled(GL_STENCIL_TEST) != 0;
+        const bool scissorEnabled = glIsEnabled(GL_SCISSOR_TEST) != 0;
+        const bool ditherEnabled = glIsEnabled(GL_DITHER) != 0;
+        const bool cullEnabled = glIsEnabled(GL_CULL_FACE) != 0;
+        GLint oldCullMode = GL_BACK;
+        glGetIntegerv(GL_CULL_FACE_MODE, &oldCullMode);
+        glDisable(GL_BLEND);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_STENCIL_TEST);
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_DITHER);
+        glDisable(GL_CULL_FACE);
+
+        glBindVertexArray(m_quadVao);
+
+        glBindFramebuffer(GL_FRAMEBUFFER, m_yFbo);
+        glViewport(0, 0, m_width, m_height);
+        glUseProgram(m_yProgram);
+        if (m_ySceneLocation >= 0) glUniform1i(m_ySceneLocation, 0);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+
+        glBindFramebuffer(GL_FRAMEBUFFER, m_uvFbo);
+        glViewport(0, 0, static_cast<GLsizei>(m_width / 2), static_cast<GLsizei>(m_height / 2));
+        glUseProgram(m_uvProgram);
+        if (m_uvSceneLocation >= 0) glUniform1i(m_uvSceneLocation, 0);
+        if (m_uvTexelSizeLocation >= 0) {
+            glUniform2f(m_uvTexelSizeLocation,
+                        1.f / static_cast<float>(m_width),
+                        1.f / static_cast<float>(m_height));
+        }
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+
+        glUseProgram(oldProgram);
+        glBindVertexArray(oldVao);
+        glBindFramebuffer(GL_FRAMEBUFFER, oldFbo);
+        glViewport(oldViewport[0], oldViewport[1], oldViewport[2], oldViewport[3]);
+        glBindTexture(GL_TEXTURE_2D, oldTexture0);
+        glActiveTexture(oldActiveTexture);
+        glCullFace(oldCullMode);
+        if (blendEnabled) glEnable(GL_BLEND);
+        if (depthEnabled) glEnable(GL_DEPTH_TEST);
+        if (stencilEnabled) glEnable(GL_STENCIL_TEST);
+        if (scissorEnabled) glEnable(GL_SCISSOR_TEST);
+        if (ditherEnabled) glEnable(GL_DITHER);
+        if (cullEnabled) glEnable(GL_CULL_FACE);
+    }
+
     uint32_t m_width;
     uint32_t m_height;
     // Requested by the session snapshot; effective only via m_nv12Active,
     // which begin() sets after successful NV12 setup (Step 2.3).
     bool m_useNv12 = false;
     bool m_nv12Active = false;
+    // NV12 conversion targets/programs (Step 2.3); all zero unless the
+    // setup in createNv12Resources() succeeded.
+    GLuint m_yTexture = 0;
+    GLuint m_yFbo = 0;
+    GLuint m_uvTexture = 0;
+    GLuint m_uvFbo = 0;
+    GLuint m_yProgram = 0;
+    GLuint m_uvProgram = 0;
+    GLuint m_quadVao = 0;
+    GLuint m_quadVbo = 0;
+    GLint m_ySceneLocation = -1;
+    GLint m_uvSceneLocation = -1;
+    GLint m_uvTexelSizeLocation = -1;
     GLuint m_fbo = 0;
     GLuint m_texture = 0;
     GLint m_oldFBO = 0;
