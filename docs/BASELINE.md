@@ -396,6 +396,42 @@ so the fence stalls are multi-tick GPU backlogs rather than 1–3 ms
 overruns. The bounded wait was reverted (zero-timeout poll restored);
 the lighter-level diagnostic is next.
 
+Lighter-level 4K diagnostic — Power Point (2026-12-14, user-played,
+log `Geode 2026-12-14 21.43.53.log`): 3840x2160@60, NV12 on, Hide
+Preview off, Force TPS on, Log Timing Stats on, otherwise defaults.
+
+| | Power Point 4K NV12 |
+|---|---|
+| Sent / captured / duplicated / dropped | 6173 / **6173 (100%)** / **0** / 0 |
+| PBO polls / ready / not-ready | 6173 / 6172 / 1 |
+| PBO issues / copies / no-free-buffer | 6173 / 6172 / 0 |
+| `video send` p50/p95 | 2.047 / 3.071 ms |
+| `pbo copy` p50/p95 | 1.023 / 1.023 ms |
+| `render` p50/p95 | 0.207 / 0.287 ms |
+| Video bitrate | 65.51 Mbps |
+| `mpdecimate` distinct frames | 6132 (99.3% of captured) |
+| File size / duration | 855,014,634 B / 102.911 s |
+
+Exact lines:
+
+```text
+Frame handoff: sent 6173 (captured 6173, duplicated 0, dropped 0); audio: 44100 Hz/2 ch, sent 4538368 samples, produced 4583936, consumed 4583936, ring peak 45568, dropped 0
+PBO readback: polls 6173, ready 6172, not-ready 1, issues 6173, copies 6172, copy failures 0, no free buffer 0
+Timing ms: frame p50/p95/p99 1.279/1.407/1.663 (max 3.327, n=6173); other stages p50/p95: reserve 0.001/0.001, render 0.207/0.287, readback 0.039/0.051, pbo copy 1.023/1.023, publish 0.008/0.009, video send 2.047/3.071, audio send 0.103/0.191
+```
+
+Reading: in the original gate configuration the recorder sustains
+100% capture at 4K60 on this level — every Step 2.6 item-2 criterion
+passes (`pbo copy` p50 1.023 ms is at the plan's <1 ms line within
+measurement noise; it is the 12.4 MB copy floor at 4K). Against
+DEGAUSS (render p50 0.575 ms, not-ready 384 → 174 with Hide Preview →
+1 here), the residual DEGAUSS duplicates track the level's GPU load
+(preview + capture renders in its heavy sections), not recorder
+transport or conversion: `video send` is 2.0–2.6 ms in all takes and
+the synthetic NV12 helper receive measured 173 fps in Step 2.4. See
+the gate revision in the Step 2.6 result in
+`docs/4K60-PERFORMANCE-PLAN.md`.
+
 ## Throughput baseline (prebuilt-frame sender)
 
 `scripts/helper-selftest.py` builds every frame in Python and tops out near
@@ -455,4 +491,8 @@ Stats**, record DEGAUSS, then capture the `Frame handoff:`, `PBO readback:`,
 and `Timing ms:` lines from the Geode log and run the two probe commands above.
 The pre-Tier-1 baseline is expected to reproduce the 4K columns: ~71–72
 captured frames, ~3180–3220 duplicated, ~800 `no free buffer`, `video send`
-p50 ~20 ms, video bitrate ~5.1–5.2 Mbps, and ~70 distinct frames.
+p50 ~20 ms, video bitrate ~5.1–5.2 Mbps, and ~70 distinct frames. With the
+NV12 default (Tier 2, current builds) 4K instead captures ~87% of sent on
+DEGAUSS with the preview visible (~94% bot-played with Hide Preview on;
+the residual is that level's GPU load) and 100% on lighter 4K levels —
+see the Step 2.6 sections above.

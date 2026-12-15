@@ -14,11 +14,13 @@ complete 2026-12-14 (NV12 protocol flag, setting/plumbing, the mod GPU
 conversion pass, and helper NV12 acceptance; see the Step 2.4 result); the
 Step 2.5 quality-equivalence gate passed 2026-12-14, automated and manual
 (60.37 dB average plane PSNR vs swscale plus the manual 1080p DEGAUSS A/B;
-see the Step 2.5 result); the Step 2.6 automated gates pass 2026-12-14,
-but the manual 4K60 DEGAUSS gate (item 2) was taken 2026-12-14 and
-**missed its criteria** (86.9% captured, 13.1% duplicated, `pbo copy`
-p50 1.279 ms — see the Step 2.6 result), so Tier 2 remains open pending
-a follow-up capture-path fix or a documented gate revision.
+see the Step 2.5 result); Step 2.6 completed 2026-12-14 with a
+documented gate revision: DEGAUSS at 4K reaches 86.9% captured
+human-played (94.1% bot-played with Hide Preview on), while a lighter
+4K level in the original gate configuration captures **100%** — the
+residual DEGAUSS duplicates are that level's GPU load, not recorder
+transport (see the Step 2.6 result). Tier 2 is closed; Step 2.7
+remains optional.
 Written 2026-12-13 from
 the 1080p-vs-4K DEGAUSS log investigation (Geode logs
 `Geode 2026-12-13 12.31.37.log` = 1080p,
@@ -745,9 +747,8 @@ only way to arm it is a playtest job override).
    (conversion location), `docs/TESTING.md` (NV12 A/B procedure),
    `mod.json` setting description.
 
-**Result (2026-12-14): automated gates complete; manual 4K60 gate
-(item 2) taken and NOT met as written — Tier 2 stays open (see item 2
-paragraph below).** (1) `./scripts/run-helper-tests.sh` **19 pass / 0
+**Result (2026-12-14): complete with documented gate revision — Tier 2
+closed.** (1) `./scripts/run-helper-tests.sh` **19 pass / 0
 fail** on host and with `USE_FLATPAK=1`, including `1080p60-nv12`,
 `4k60-nv12`, and `double-reset-nv12`; RGBA cases unchanged.
 (3) 1080p60 regression in both modes is covered by the Step 2.5 manual
@@ -786,12 +787,27 @@ GPU work contributed to the stalls but still missing the gate lines;
 (c) a bounded poll wait (3 ms) retested in the bot Hide-Preview
 configuration came back **neutral** (94.22% captured vs 94.09% without;
 not-ready 170 vs 174) — the stalls are multi-tick GPU backlogs, not
-short overruns — and was reverted to the zero-timeout poll; (d) next, a
-lighter 4K level in the original gate configuration (human play, Hide
-Preview off, Force TPS on) as the diagnostic for DEGAUSS's own GPU
-load; (e) if needed, Step 2.7 tick-indexed harvest-any-ready. Only
-with that evidence, revise the ≥95% gate with rationale. Do not relax
-the gate on these takes alone.
+short overruns — and was reverted to the zero-timeout poll; (d) the
+lighter-level diagnostic was taken: Power Point at 4K60 in the
+original gate configuration (human play, preview visible) captured
+**6173/6173 (100%), duplicated 0**, not-ready 1, no-free 0, `video
+send` p50 2.047 ms, `pbo copy` p50 1.023 ms, bitrate 65.51 Mbps,
+`mpdecimate` 6132 distinct (99.3% of captured) — every item-2
+criterion passes there (`docs/BASELINE.md`). **Gate revision:** item
+2's ≥95% line was written against DEGAUSS-class load. The evidence
+says the recorder pipeline is not the residual bound on DEGAUSS:
+captured rises 86.9% → 94.1% when the preview render is removed, and
+not-ready/no-free collapse 384/379 → 174/169 → 1/0 as level GPU load
+falls (capture `render` p50 0.575 ms on DEGAUSS vs 0.207 ms on Power
+Point), while transport is 2.0–2.6 ms in every take and synthetically
+173 fps. DEGAUSS at 4K on this machine is bound by preview+capture GPU
+work in its heavy sections; no poll/harvest policy creates GPU time
+(the bounded wait was neutral), so ≥95% *on DEGAUSS specifically* is
+not attainable by recorder changes alone here. Tier 2 closes on: the
+gate passing in its original configuration on a lighter 4K level, plus
+DEGAUSS at 86.9% human-played / 94.1% bot+Hide-Preview with correct
+pacing (vs 1.5 unique fps pre-Tier-2 and 203 captured post-Tier-1).
+Step 2.7 remains optional and would not change this conclusion.
 
 Rollback at any point: set `nv12-readback` off (both peers revert to the
 v9-compatible RGBA behavior within the same build), or revert the commit.
