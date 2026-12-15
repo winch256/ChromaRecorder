@@ -783,15 +783,15 @@ desync, so Force TPS on is required for correct 4K capture pacing
 (`docs/BASELINE.md`); (b) a bot-played **Hide Preview on** take reached
 **94.1%** captured (173 duplicated, 5.9%), confirming preview-render
 GPU work contributed to the stalls but still missing the gate lines;
-(c) next, a bounded poll wait for the oldest PBO fence in
-`captureFrame()` (3 ms instead of zero-timeout: at 1080p fences are
-already signaled so the wait returns immediately; at 4K it converts
-short fence overruns from duplicates into captures at a bounded
-main-thread cost), retested in the bot Hide-Preview configuration;
-(d) a lighter 4K level in the original gate configuration remains the
-diagnostic for DEGAUSS's own load; (e) if needed, Step 2.7 tick-indexed
-harvest-any-ready. Only with that evidence, revise the ≥95% gate with
-rationale. Do not relax the gate on these takes alone.
+(c) a bounded poll wait (3 ms) retested in the bot Hide-Preview
+configuration came back **neutral** (94.22% captured vs 94.09% without;
+not-ready 170 vs 174) — the stalls are multi-tick GPU backlogs, not
+short overruns — and was reverted to the zero-timeout poll; (d) next, a
+lighter 4K level in the original gate configuration (human play, Hide
+Preview off, Force TPS on) as the diagnostic for DEGAUSS's own GPU
+load; (e) if needed, Step 2.7 tick-indexed harvest-any-ready. Only
+with that evidence, revise the ≥95% gate with rationale. Do not relax
+the gate on these takes alone.
 
 Rollback at any point: set `nv12-readback` off (both peers revert to the
 v9-compatible RGBA behavior within the same build), or revert the commit.

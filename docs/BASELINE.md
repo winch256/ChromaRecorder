@@ -387,6 +387,15 @@ plan), retested in the same bot Hide-Preview configuration; a lighter
 4K level (normal play, gate configuration) remains the diagnostic for
 whether DEGAUSS's own load is the residual bound.
 
+Bounded-wait retest (`_4.mp4`, same bot Hide-Preview configuration,
+3 ms poll wait): captured 2757 / 2926 (**94.22%**, duplicated 169),
+not-ready 170, no-free 165, `pbo copy` p50 1.279 ms, `video send` p50
+2.559 ms, video bitrate 86.70 Mbps, frame p50 2.047 ms (vs 1.919 ms in
+`_3`). Statistically identical to `_3` — the wait converted nothing,
+so the fence stalls are multi-tick GPU backlogs rather than 1–3 ms
+overruns. The bounded wait was reverted (zero-timeout poll restored);
+the lighter-level diagnostic is next.
+
 ## Throughput baseline (prebuilt-frame sender)
 
 `scripts/helper-selftest.py` builds every frame in Python and tops out near
