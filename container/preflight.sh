@@ -34,7 +34,8 @@ section "Bottles paths"
 for p in "$BOTTLE_PREFIX" "$GD_DIR/GeometryDash.exe" "$GD_DIR/geode/mods"; do
     if [ -e "$p" ]; then ok "$p"; else bad "$p missing"; fi
 done
-if [ -x "$HELPER_BIN" ]; then ok "helper installed at $HELPER_BIN"; else warn "helper not installed yet (install.sh will do this)"; fi
+BUNDLED_HELPER="$RECORDER_ROOT/mod/resources/vaapi-recorder-helper"
+if [ -x "$BUNDLED_HELPER" ]; then ok "bundled helper staged at $BUNDLED_HELPER"; else warn "bundled helper not staged yet (run ./container/build-all.sh)"; fi
 
 section "Bottles sandbox ffmpeg / VAAPI"
 SANDBOX_TEST='set -e

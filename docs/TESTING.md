@@ -23,7 +23,7 @@ Expected:
 ./container/preflight.sh
 ```
 
-Checks: Podman image, host/sandbox `av1_vaapi`, CQP `-global_quality` encode, Bottles paths, Wine `start /unix`, and helper install state.
+Checks: Podman image, host/sandbox `av1_vaapi`, CQP `-global_quality` encode, Bottles paths, Wine `start /unix`, and bundled-helper staging state (`mod/resources/vaapi-recorder-helper`).
 
 ## 2. Helper protocol self-test
 
@@ -33,9 +33,14 @@ Launch the helper directly, then run the Python client:
 source container/env.sh
 OUT="$OUTPUT_DIR/protocol-test.mp4"
 rm -f "$OUT"*
+# The sandbox cannot see helper/bin, so stage a fresh copy into the bottle
+# (the same staging run-helper-tests.sh does in Flatpak mode).
+mkdir -p "$BOTTLE_PREFIX/drive_c/vaapi-recorder-helper-tests"
+STAGED_HELPER="$BOTTLE_PREFIX/drive_c/vaapi-recorder-helper-tests/vaapi-recorder-helper"
+install -m 0755 "$HELPER_BUILD" "$STAGED_HELPER"
 
 flatpak run --command=sh "$BOTTLE_APP_ID" -c \
-  "'$HELPER_BIN' --port 27183 --audio-port 27184 --token 123456789 \
+  "'$STAGED_HELPER' --port 27183 --audio-port 27184 --token 123456789 \
    --width 640 --height 360 --fps 60 --codec 2 --global-quality 20 \
    --async-depth 4 --b-depth 1 --gop 120 \
    --tiles 0x0 --tile-groups 1 --output '$OUT' \
@@ -209,19 +214,28 @@ With GD running in the bottle, start a recording and check:
 
 * Fresh bottle: install with `scripts/install.sh`, do not edit any path setting,
   and record. Confirm the bundled helper is used, `install-defaults.json` was
-  written under `geode/config/wing.vaapi-recorder/`, and the MP4 appears in the
+  written under `geode/config/wing.vaapi-recorder/` (only `winePrefix` and
+  `outputDirectory`; there is no helper-path seed), and the MP4 appears in the
   installer-created output folder.
-* Delete `install-defaults.json` and record again. Confirm the mod falls back to
-  the bundled helper and `{mod_save_dir}/renders` without editing settings.
-* Set the helper path to a file and the output path to a folder, each containing
-  spaces and `&`. Confirm the exact paths reach the helper and recording still
-  works.
-* Enter the same helper as a `C:\...` path and again as a `Z:\...` path. Both
-  convert to the same sandbox file and record normally.
-* Set the helper path to a missing file: the start is refused immediately with a
-  "Helper not found ..." notification instead of a socket timeout. An
-  unsupported UNC path or a relative path reports a conversion error the same
-  way.
+* Delete `install-defaults.json` and record again. Confirm recording still
+  works with the bundled helper and the MP4 goes to `{mod_save_dir}/renders`
+  without editing settings.
+* Bundled-only check (Step 2 verification): seed `install-defaults.json` with
+  a bogus `helperPath` and replace any stale installer-managed helper copy in
+  the bottle with garbage, then record (e.g. playtest `flat-video`). Confirm
+  both are ignored and the bundled helper records successfully — the mod has
+  exactly one helper source, the copy bundled in the `.geode`.
+* Set the output directory to a folder containing spaces and `&`. Confirm the
+  exact path reaches the helper and recording still works. Enter the same
+  folder as a `C:\...` path and again as a `Z:\...` path; both convert for
+  the helper and record normally.
+* A missing bundled helper cannot be produced through settings (there is no
+  helper-path setting): the start path verifies the bundled resource is a
+  regular file and fails immediately with reinstall advice instead of a
+  socket timeout. `container/preflight.sh` covers the staged copy up front
+  and warns to run `./container/build-all.sh` when it is missing. An
+  unsupported UNC output path or a relative output path reports a conversion
+  error the same way.
 * Point the output directory at an existing regular file: starting a take
   reports that the output directory is not a directory.
 * Point the output directory at a location that cannot be created: starting a
@@ -257,9 +271,9 @@ background helper launch.
   a take is running, so confirm instead that the next take uses the new values.
   Mid-take immutability is guaranteed by the session snapshot and needs no
   separate in-game check.
-* Set the output directory (and optionally the helper path) to a directory
-  containing spaces and `&`. Record and confirm the helper receives the exact
-  path, the file is written there, and no shell error appears in the helper log.
+* Set the output directory to a directory containing spaces and `&`. Record
+  and confirm the helper receives the exact path, the file is written there,
+  and no shell error appears in the helper log.
 * Quit GD while Starting and again while Recording. Confirm the helper exits and
   no `/dev/shm/vaapi-recorder-*`, MP4, or status artifact from the aborted take
   remains.

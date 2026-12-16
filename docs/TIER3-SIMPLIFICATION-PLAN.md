@@ -1,10 +1,11 @@
 # Tier 3 Simplification Plan — NV12/PBO-only capture, bundled-helper-only
 
-**Status:** Steps 1–3 implemented and verified 2026-12-15 (Step 1 full
+**Status:** Steps 1–4 implemented and verified 2026-12-15 (Step 1 full
 playtest matrix: 28/28 PASS; Step 2 full playtest matrix: 27/27 PASS minus
 the deleted `bad-helper-path` case; Step 3 full playtest matrix: 27/27 PASS,
-helper tests host + Flatpak: 19/19 each, async-IPC test: ok); Step 4 not yet
-implemented.
+helper tests host + Flatpak: 19/19 each, async-IPC test: ok; Step 4:
+clean-bottle install + preflight, `flat-video` playtest PASS, helper tests
+host + Flatpak: 19/19 each, short `--flatpak` throughput run: ok).
 **Scope:** Remove the RGBA fallback, the synchronous-readback fallback, and the
 installer-managed helper backup; then bump the wire protocol to v11 and strip
 the now-constant/redundant handshake fields (full Tier 2 field set, new
@@ -368,35 +369,35 @@ which rejected the v11 handshake until refreshed). Full playtest matrix:
 
 ## Step 4 — Installer and scripts cleanup
 
-- [ ] `scripts/install.sh`: stop copying the helper into the bottle — remove
+- [x] `scripts/install.sh`: stop copying the helper into the bottle — remove
       the `HELPER_BUILD` existence check for the copy (~5-14) and the
       `HELPER_DIR` mkdir; the `.geode` install stays. `install-defaults.json`
       now writes only `winePrefix` and `outputDirectory` (keep the JSON
       escaping). Update the final echo block: helper line becomes just
       "bundled in the .geode".
-- [ ] `container/env.sh`: remove `HELPER_DIR` and `HELPER_BIN` definitions
+- [x] `container/env.sh`: remove `HELPER_DIR` and `HELPER_BIN` definitions
       and exports. Keep `HELPER_BUILD` (repo build output) — scripts below
       stage from it.
-- [ ] `container/preflight.sh` (~37): replace the bottle-copy check with a
+- [x] `container/preflight.sh` (~37): replace the bottle-copy check with a
       check that the staged bundled resource exists and is executable
       (`$RECORDER_ROOT/mod/resources/vaapi-recorder-helper`, produced by
       `build-mod.sh`); warn to run `./container/build-all.sh` if missing.
-- [ ] `scripts/run-helper-tests.sh`: in flatpak mode, stage a fresh copy:
+- [x] `scripts/run-helper-tests.sh`: in flatpak mode, stage a fresh copy:
       install `$HELPER_BUILD` to
       `$BOTTLE_PREFIX/drive_c/vaapi-recorder-helper-tests/vaapi-recorder-helper`
       at startup (always refreshed — this replaces the "installed helper is
       older" warning at ~35-36) and point `HELPER_CMD` at it. Update the
       header comments (~4-7, 28-30) and the missing-helper hint (~43-44).
       Host mode is unchanged (`HELPER_BUILD` directly).
-- [ ] `scripts/helper-throughput.py`: with `--flatpak`, copy the built helper
+- [x] `scripts/helper-throughput.py`: with `--flatpak`, copy the built helper
       into the workdir (which already defaults to a `drive_c` path, ~67-72)
       and use that copy. Delete `default_helper`'s installed-copy preference
       (~76-81) and the staleness warning (~222-226). `--helper` override
       still wins.
-- [ ] `scripts/playtest/run.py`: delete the `HELPER_BIN` env read (~47) and
+- [x] `scripts/playtest/run.py`: delete the `HELPER_BIN` env read (~47) and
       the "helper missing in bottle" check (~264-265);
       `helper_pids()` (~175-176) matches by process name only.
-- [ ] Docs: `README.md` (~27, ~66) installer/help­er sentences;
+- [x] Docs: `README.md` (~27, ~66) installer/help­er sentences;
       `docs/TESTING.md` install-defaults test (~211-214) — drop the
       helper-fallback steps, keep/replace with the Step 2 verification;
       `docs/ARCHITECTURE.md` "Why this split" (~36) helper-resolution text
@@ -406,13 +407,25 @@ which rejected the v11 handshake until refreshed). Full playtest matrix:
 
 ### Step 4 verification
 
-- [ ] Clean bottle state (no `drive_c/geode-recorder/`), then
+- [x] Clean bottle state (no `drive_c/geode-recorder/`), then
       `./scripts/install.sh` + `./container/preflight.sh`.
-- [ ] One playtest case via `scripts/playtest/run.py` (with `--install`).
-- [ ] `USE_FLATPAK=1 ./scripts/run-helper-tests.sh`.
-- [ ] Short `helper-throughput.py --flatpak` run.
-- [ ] Grep gate: `HELPER_BIN|HELPER_DIR|geode-recorder` returns nothing
+- [x] One playtest case via `scripts/playtest/run.py` (with `--install`).
+- [x] `USE_FLATPAK=1 ./scripts/run-helper-tests.sh`.
+- [x] Short `helper-throughput.py --flatpak` run.
+- [x] Grep gate: `HELPER_BIN|HELPER_DIR|geode-recorder` returns nothing
       outside `docs/archive/`.
+
+Verification notes (2026-12-15): clean bottle state in both bottles (the
+old `drive_c/geode-recorder/` copies moved aside; neither install nor the
+playtest recreated them), then `install.sh` + `preflight.sh` pass (preflight
+now checks the staged bundled resource); `flat-video` playtest with
+`--install`: PASS (44 checks, 444 frames); helper tests host + Flatpak:
+19/19 each (Flatpak mode stages a fresh copy under
+`drive_c/vaapi-recorder-helper-tests/`); short `helper-throughput.py
+--flatpak` run (640x360, 60 frames): ok, using the copy staged in the
+workdir. `install-defaults.json` now contains only `winePrefix` and
+`outputDirectory` in both bottles. Grep gate: no matches outside
+`docs/archive/` and this plan.
 
 ## Risks and rollback
 

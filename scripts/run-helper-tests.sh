@@ -3,8 +3,9 @@
 #
 # Defaults to running helper/bin directly on the host. Set USE_FLATPAK=1 to run
 # inside the configured Bottles sandbox instead, matching the in-game launch
-# environment; that mode uses the installed helper, so run scripts/install.sh
-# after rebuilding. Override either default with HELPER_TEST_BIN=/path:
+# environment; that mode stages a fresh copy of helper/bin into the bottle at
+# startup, so no install step is needed after rebuilding. Override either
+# default with HELPER_TEST_BIN=/path:
 #
 #   ./scripts/run-helper-tests.sh
 #   USE_FLATPAK=1 ./scripts/run-helper-tests.sh
@@ -25,34 +26,40 @@ OUTDIR="${HELPER_TEST_OUTDIR:-$OUTPUT_DIR/helper-tests-$STAMP}"
 LOGDIR="${HELPER_TEST_LOGDIR:-/tmp/opencode/helper-tests-$STAMP}"
 USE_FLATPAK="${USE_FLATPAK:-0}"
 
-# env.sh points HELPER_BIN at the installed bottle copy. Host runs should test
-# the fresh build instead; the sandbox cannot see helper/bin, so Flatpak mode
-# keeps using the installed copy.
+# Host runs test helper/bin directly. The sandbox cannot see helper/bin, so
+# Flatpak mode stages a fresh copy into the bottle (always refreshed) and
+# tests that copy. HELPER_TEST_BIN overrides either default.
 if [ -n "${HELPER_TEST_BIN:-}" ]; then
-    HELPER_BIN="$HELPER_TEST_BIN"
-elif [ "$USE_FLATPAK" != "1" ]; then
-    HELPER_BIN="$HELPER_BUILD"
-elif [ -x "$HELPER_BIN" ] && [ "$HELPER_BUILD" -nt "$HELPER_BIN" ]; then
-    echo "WARN: installed helper is older than helper/bin; run ./scripts/install.sh" >&2
+    HELPER_PATH="$HELPER_TEST_BIN"
+elif [ "$USE_FLATPAK" = "1" ]; then
+    HELPER_PATH="$BOTTLE_PREFIX/drive_c/vaapi-recorder-helper-tests/vaapi-recorder-helper"
+    if [ ! -x "$HELPER_BUILD" ]; then
+        echo "Missing helper: $HELPER_BUILD" >&2
+        echo "Run ./container/build-helper.sh first." >&2
+        exit 1
+    fi
+    mkdir -p "$(dirname "$HELPER_PATH")"
+    if ! install -m 0755 "$HELPER_BUILD" "$HELPER_PATH"; then
+        echo "Failed to stage helper at $HELPER_PATH" >&2
+        exit 1
+    fi
+else
+    HELPER_PATH="$HELPER_BUILD"
 fi
 
 mkdir -p "$OUTDIR" "$LOGDIR"
 
-if [ ! -x "$HELPER_BIN" ]; then
-    echo "Missing helper: $HELPER_BIN" >&2
-    if [ "$USE_FLATPAK" = "1" ]; then
-        echo "Run ./scripts/install.sh first." >&2
-    else
-        echo "Run ./container/build-helper.sh first." >&2
-    fi
+if [ ! -x "$HELPER_PATH" ]; then
+    echo "Missing helper: $HELPER_PATH" >&2
+    echo "Run ./container/build-helper.sh first." >&2
     exit 1
 fi
 
-echo "helper: $HELPER_BIN"
+echo "helper: $HELPER_PATH"
 
-HELPER_CMD=("$HELPER_BIN")
+HELPER_CMD=("$HELPER_PATH")
 if [ "$USE_FLATPAK" = "1" ]; then
-    HELPER_CMD=(flatpak run --command="$HELPER_BIN" "$BOTTLE_APP_ID")
+    HELPER_CMD=(flatpak run --command="$HELPER_PATH" "$BOTTLE_APP_ID")
 fi
 
 PASS=0

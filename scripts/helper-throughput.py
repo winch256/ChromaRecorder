@@ -69,14 +69,6 @@ def default_workdir() -> str:
     return os.path.join(os.path.expanduser("~"), ".cache", "vaapi-recorder-throughput")
 
 
-def default_helper(flatpak: bool) -> str:
-    if flatpak:
-        installed = os.path.join(bottle_drive_c(), "geode-recorder", "vaapi-recorder-helper")
-        if os.path.isfile(installed):
-            return installed
-    return os.path.join(repo_root(), "helper/bin/vaapi-recorder-helper")
-
-
 def pick_ports() -> tuple[int, int]:
     sockets = []
     ports = []
@@ -167,7 +159,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--helper", default=None,
-                        help="defaults to helper/bin, or the installed copy with --flatpak")
+                        help="defaults to helper/bin, or a fresh copy staged "
+                             "in the workdir with --flatpak")
     parser.add_argument("--ffmpeg", default="/usr/bin/ffmpeg")
     parser.add_argument("--device", default="/dev/dri/renderD128")
     parser.add_argument("--flatpak", action="store_true",
@@ -193,18 +186,25 @@ def main() -> int:
 
     if args.frames <= 0:
         raise SystemExit("--frames must be positive")
-    if args.helper is None:
-        args.helper = default_helper(args.flatpak)
     if args.workdir is None:
         args.workdir = default_workdir()
+    os.makedirs(args.workdir, exist_ok=True)
+    if args.helper is None:
+        built = os.path.join(repo_root(), "helper/bin/vaapi-recorder-helper")
+        if args.flatpak:
+            # The sandbox cannot reliably see helper/bin, so stage a fresh
+            # copy in the workdir (a drive_c path by default) every run.
+            staged = os.path.join(args.workdir, "vaapi-recorder-helper")
+            if not os.path.isfile(built) or not os.access(built, os.X_OK):
+                raise SystemExit(f"helper is missing or not executable: {built} "
+                                 "(run ./container/build-helper.sh first)")
+            shutil.copy2(built, staged)
+            os.chmod(staged, 0o755)
+            args.helper = staged
+        else:
+            args.helper = built
     if not os.path.isfile(args.helper) or not os.access(args.helper, os.X_OK):
         raise SystemExit(f"helper is missing or not executable: {args.helper}")
-    built = os.path.join(repo_root(), "helper/bin/vaapi-recorder-helper")
-    if (args.flatpak and os.path.isfile(built)
-            and os.path.getmtime(built) > os.path.getmtime(args.helper)):
-        print("WARN: installed helper is older than helper/bin; "
-              "run ./scripts/install.sh", file=sys.stderr)
-    os.makedirs(args.workdir, exist_ok=True)
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     stem = f"throughput-{stamp}-{args.width}x{args.height}-{args.frames}f"

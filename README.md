@@ -24,7 +24,7 @@ cd ~/gd-mod-workspace/vaapi-recorder
 
 Use the small **REC** button at the top-left of a level's info screen to start playing and recording in one click. In a level, **Ctrl+Shift+R** resets to the beginning and starts recording; pressing it again stops and finalizes the video.
 
-On a fresh install, recording works without editing any path settings. The `.geode` bundles the native helper, and the installer saves the detected helper/output paths as first-run fallbacks in `geode/config/wing.vaapi-recorder/install-defaults.json`. Path settings are Linux paths inside the Bottles sandbox; the mod also accepts `Z:\...` or `C:\...` paths and converts them for the helper.
+On a fresh install, recording works without editing any path settings. The `.geode` bundles the native helper (the only copy the mod uses), and the installer saves the detected wine prefix and output path as first-run fallbacks in `geode/config/wing.vaapi-recorder/install-defaults.json`. Path settings are Linux paths inside the Bottles sandbox; the mod also accepts `Z:\...` or `C:\...` paths and converts them for the helper.
 
 ## Current behavior
 
@@ -63,7 +63,7 @@ On a fresh install, recording works without editing any path settings. The `.geo
 
 * Builds with `ghcr.io/geode-sdk/geode:windows` through Podman; no local compiler needed.
 * Dependencies come from CPM; the Geode build image sets `CPM_SOURCE_CACHE=/cpm-cache`, and the persistent `mod/build-win/` directory keeps configured dependencies between builds.
-* The helper is bundled in the `.geode` (staged from `helper/bin/` by `build-mod.sh`); `scripts/install.sh` also keeps an installer-managed copy as a fallback. It is launched by the Windows mod via Wine `start /unix`. It bundles libstdc++/libgcc but uses sandbox glibc — a fully static binary gets SIGSYS in this setup.
+* The helper is bundled in the `.geode` (staged from `helper/bin/` by `build-mod.sh`) and is the only copy the mod uses; `scripts/install.sh` installs only the `.geode`. It is launched by the Windows mod via Wine `start /unix`. It bundles libstdc++/libgcc but uses sandbox glibc — a fully static binary gets SIGSYS in this setup.
 * Encoding runs inside the Bottles sandbox using its ffmpeg and `/dev/dri/renderD128`.
 * Video IPC uses `ipc-port` (27183 by default); PCM uses the adjacent port (27184).
 * `container/env.sh` centralizes bottle paths; update it if your bottle path differs.

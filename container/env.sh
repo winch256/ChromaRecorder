@@ -15,9 +15,6 @@ GD_DIR="${GD_DIR:-$BOTTLE_PREFIX/drive_c/Geometry Dash}"
 
 # Keep these paths portable. The mod converts Wine/Windows paths for the
 # helper and quotes them, so spaces and shell metacharacters are supported.
-HELPER_DIR="$BOTTLE_PREFIX/drive_c/geode-recorder"
-HELPER_BIN="$HELPER_DIR/vaapi-recorder-helper"
-
 MODS_DIR="$GD_DIR/geode/mods"
 OUTPUT_DIR="${OUTPUT_DIR:-$BOTTLE_PREFIX/drive_c/vaapi-recorder-renders}"
 MOD_ID="wing.vaapi-recorder"
@@ -28,5 +25,5 @@ HELPER_BUILD="$RECORDER_ROOT/helper/bin/vaapi-recorder-helper"
 
 export RECORDER_ROOT BUILD_IMAGE HOST_UID HOST_GID
 export BOTTLE_APP_ID BOTTLES_DATA BOTTLE_NAME BOTTLE_PREFIX GD_DIR
-export HELPER_DIR HELPER_BIN MODS_DIR OUTPUT_DIR MOD_ID CONFIG_DIR
+export MODS_DIR OUTPUT_DIR MOD_ID CONFIG_DIR
 export MOD_GEODE HELPER_BUILD

@@ -44,7 +44,6 @@ BOTTLE_NAME = os.environ.get("BOTTLE_NAME", "Geometry Dash")
 BOTTLE_PREFIX = env_path("BOTTLE_PREFIX")
 GD_DIR = env_path("GD_DIR", str(BOTTLE_PREFIX / "drive_c" / "Geometry Dash"))
 MODS_DIR = env_path("MODS_DIR", str(GD_DIR / "geode" / "mods"))
-HELPER_BIN = env_path("HELPER_BIN")
 OUTPUT_DIR = env_path("OUTPUT_DIR")
 MOD_BUILD = env_path("MOD_GEODE")
 
@@ -173,7 +172,7 @@ def game_pids() -> set[int]:
 
 
 def helper_pids() -> set[int]:
-    return find_pids(HELPER_NAME) | find_pids(str(HELPER_BIN))
+    return find_pids(HELPER_NAME)
 
 
 def shm_entries() -> set[str]:
@@ -261,8 +260,6 @@ def preflight(args) -> None:
         raise SystemExit(
             f"installed mod is not a playtest build: {INSTALLED_MOD} (use --build --install)"
         )
-    if not HELPER_BIN.is_file():
-        raise SystemExit(f"helper missing in bottle: {HELPER_BIN} (use --install)")
     if sha256(MOD_BUILD) != sha256(INSTALLED_MOD):
         log("warning: installed mod differs from the current build; run --build --install")
 
