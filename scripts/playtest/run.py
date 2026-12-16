@@ -781,13 +781,6 @@ def verify(
                 int(settings.get("queueDepth", -1)) == int(verify_cfg["queueDepth"]),
                 f"expected {verify_cfg['queueDepth']}, got {settings.get('queueDepth')}",
             )
-        for key in ("useNv12", "usePbo"):
-            if key in verify_cfg:
-                checks.add(
-                    f"report {key} setting",
-                    bool(settings.get(key)) is bool(verify_cfg[key]),
-                    f"expected {verify_cfg[key]}, got {settings.get(key)}",
-                )
         if "discards" in verify_cfg:
             expected_discards = int(verify_cfg["discards"])
             checks.add(

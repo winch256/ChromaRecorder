@@ -211,8 +211,6 @@ void writeReport() {
         {"height", static_cast<int64_t>(g_state.settings.height)},
         {"fps", static_cast<int64_t>(g_state.settings.fps)},
         {"audio", g_state.settings.audioEnabled},
-        {"usePbo", g_state.settings.usePbo},
-        {"useNv12", g_state.settings.useNv12},
         {"queueDepth", static_cast<int64_t>(g_state.settings.queueDepth)},
         {"forceTps", g_state.settings.forceTps},
         {"quality", static_cast<int64_t>(g_state.settings.quality)},
@@ -511,8 +509,6 @@ bool parseJob(std::string const& text, Job& job, std::string& error) {
         std::clamp<int64_t>(jsonInt(record, "queueDepth", 3), 1, 8));
     job.overrides.audioEnabled = jsonBool(record, "audio", true);
     job.overrides.debugTiming = jsonBool(record, "debugTiming", false);
-    job.overrides.usePbo = jsonBool(record, "usePbo", true);
-    job.overrides.useNv12 = jsonBool(record, "useNv12", true);
     job.overrides.endscreenSeconds = std::clamp(jsonDouble(record, "endscreenSeconds", 1.0), 0.0, 30.0);
     job.overrides.autoStopOnMusic = jsonBool(record, "autoStopOnMusic", false);
     job.overrides.forceTps = jsonBool(record, "forceTps", false);

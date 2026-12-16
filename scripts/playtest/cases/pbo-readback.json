@@ -3,7 +3,6 @@
   "level": { "embedded": "auto_flat" },
   "record": {
     "audio": false,
-    "usePbo": true,
     "fps": 60,
     "quality": 20,
     "asyncDepth": 4,

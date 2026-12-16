@@ -203,9 +203,6 @@ struct Recorder::Session {
     // Timing. Disabled unless the debug timing setting is on, so the
     // production path only pays a relaxed atomic load per recorded stage.
     bool timingEnabled = false;
-    // True when the session actually uses the PBO readback path. A requested
-    // PBO setup that fails leaves this false and capture uses glReadPixels.
-    bool pboActive = false;
     DurationHistogram reserve;
     DurationHistogram render;
     DurationHistogram readback;
@@ -395,15 +392,13 @@ uint8_t* FrameQueue::lastFrameData() {
 
 class Recorder::RenderTexture {
 public:
-    // `useNv12` is the session's requested pixel format (Step 2.2). begin()
-    // attempts the GPU RGBA->NV12 conversion setup (Step 2.3) and sets
-    // m_nv12Active only when it succeeds; frameBytes() follows that effective
-    // format so PBO/sync readback sizes can never disagree with the queue
-    // slots or the handshake flag.
-    RenderTexture(uint32_t width, uint32_t height, bool useNv12)
-        : m_width(width), m_height(height), m_useNv12(useNv12) {}
+    // NV12 is the only capture format: begin() sets up the GPU RGBA->NV12
+    // conversion and the PBO ring, and fails the session if either cannot
+    // be created. There is no fallback path.
+    RenderTexture(uint32_t width, uint32_t height)
+        : m_width(width), m_height(height) {}
 
-    void begin(bool usePbo) {
+    bool begin(std::string& error) {
         glGetIntegerv(GL_FRAMEBUFFER_BINDING, &m_oldFBO);
 
         constexpr int bitsPerPixel = 32;
@@ -433,17 +428,19 @@ public:
         glBindRenderbuffer(GL_RENDERBUFFER, m_oldRBO);
         glBindFramebuffer(GL_FRAMEBUFFER, m_oldFBO);
 
-        // Attempt the NV12 conversion targets/programs before allocating
-        // anything sized by format (Step 2.3 failure handling): on any setup
-        // failure createNv12Resources() logs once, cleans up, and leaves
-        // m_nv12Active false, so Recorder::start downgrades the session to
-        // RGBA before allocating the queue or completing the handshake.
-        // frameBytes() reads m_nv12Active, so the PBO ring created next is
-        // sized for the effective format.
-        m_nv12Active = false;
-        if (m_useNv12) m_nv12Active = createNv12Resources();
+        // Both the NV12 conversion targets/programs and the PBO ring are
+        // required. createNv12Resources() logs its specific reason and
+        // propagates it through `error`; the caller fails the start.
+        if (!createNv12Resources(error)) {
+            if (error.empty()) error = "NV12 GPU conversion setup failed";
+            return false;
+        }
 
-        if (usePbo) m_pboActive = createPboRing();
+        if (!createPboRing()) {
+            error = "PBO ring creation failed";
+            return false;
+        }
+        return true;
     }
 
     void end() {
@@ -455,63 +452,11 @@ public:
         m_fbo = 0;
     }
 
-    bool pboActive() const { return m_pboActive; }
-
-    /// True only when NV12 conversion setup succeeded in begin(). Callers
-    /// must key the handshake flag and frame sizes off this effective
-    /// format, not off the requested one.
-    bool nv12Active() const { return m_nv12Active; }
-
     int acquirePbo() {
-        if (!m_pboActive) return -1;
         for (size_t i = 0; i < kPboCount; ++i) {
             if (!m_pbo[i].pending) return static_cast<int>(i);
         }
         return -1;
-    }
-
-    void capture(cocos2d::CCNode* node, uint8_t* buffer, size_t bufferSize,
-                 DurationHistogram* renderTiming = nullptr,
-                 DurationHistogram* readbackTiming = nullptr) {
-        if (!node || !buffer || bufferSize < frameBytes()) return;
-
-        glViewport(0, 0, m_width, m_height);
-        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &m_oldFBO);
-        glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
-
-        auto renderBegin = renderTiming ? Clock::now() : Clock::time_point{};
-        auto director = cocos2d::CCDirector::sharedDirector();
-        director->setProjection(cocos2d::kCCDirectorProjectionCustom);
-        node->visit();
-        director->setProjection(cocos2d::kCCDirectorProjection2D);
-        if (renderTiming) renderTiming->record(Clock::now() - renderBegin);
-
-        glPixelStorei(GL_PACK_ALIGNMENT, 1);
-        auto readbackBegin = readbackTiming ? Clock::now() : Clock::time_point{};
-        if (m_nv12Active) {
-            // Convert the scene texture just rendered, then read the two
-            // NV12 planes straight into the queue slot. runNv12Conversion()
-            // restores the scene FBO binding before returning.
-            runNv12Conversion();
-            GLint oldPbo = 0;
-            glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &oldPbo);
-            glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-            glBindFramebuffer(GL_FRAMEBUFFER, m_yFbo);
-            glViewport(0, 0, m_width, m_height);
-            glReadPixels(0, 0, m_width, m_height, GL_RED, GL_UNSIGNED_BYTE, buffer);
-            glBindFramebuffer(GL_FRAMEBUFFER, m_uvFbo);
-            glViewport(0, 0, static_cast<GLsizei>(m_width / 2), static_cast<GLsizei>(m_height / 2));
-            glReadPixels(0, 0, static_cast<GLsizei>(m_width / 2), static_cast<GLsizei>(m_height / 2),
-                         GL_RG, GL_UNSIGNED_BYTE,
-                         buffer + static_cast<size_t>(m_width) * m_height);
-            glBindBuffer(GL_PIXEL_PACK_BUFFER, oldPbo);
-        } else {
-            glReadPixels(0, 0, m_width, m_height, GL_RGBA, GL_UNSIGNED_BYTE, buffer);
-        }
-        if (readbackTiming) readbackTiming->record(Clock::now() - readbackBegin);
-
-        glBindFramebuffer(GL_FRAMEBUFFER, m_oldFBO);
-        director->setViewport();
     }
 
     /// Renders into the FBO and starts an asynchronous readback into `slot`.
@@ -520,7 +465,7 @@ public:
     void renderAndIssuePbo(cocos2d::CCNode* node, int slot, uint64_t generation,
                            DurationHistogram* renderTiming = nullptr,
                            DurationHistogram* readbackTiming = nullptr) {
-        if (!m_pboActive || slot < 0 || slot >= static_cast<int>(kPboCount) || !node) return;
+        if (slot < 0 || slot >= static_cast<int>(kPboCount) || !node) return;
 
         auto& pbo = m_pbo[static_cast<size_t>(slot)];
         glViewport(0, 0, m_width, m_height);
@@ -538,24 +483,19 @@ public:
         glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &oldPbo);
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
         auto readbackBegin = readbackTiming ? Clock::now() : Clock::time_point{};
-        if (m_nv12Active) {
-            // Convert first, then issue both plane readbacks into the slot's
-            // two pack buffers. The single fence below is inserted after the
-            // second glReadPixels, so it covers the conversion passes too.
-            runNv12Conversion();
-            glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.buffer);
-            glBindFramebuffer(GL_FRAMEBUFFER, m_yFbo);
-            glViewport(0, 0, m_width, m_height);
-            glReadPixels(0, 0, m_width, m_height, GL_RED, GL_UNSIGNED_BYTE, nullptr);
-            glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.uvBuffer);
-            glBindFramebuffer(GL_FRAMEBUFFER, m_uvFbo);
-            glViewport(0, 0, static_cast<GLsizei>(m_width / 2), static_cast<GLsizei>(m_height / 2));
-            glReadPixels(0, 0, static_cast<GLsizei>(m_width / 2), static_cast<GLsizei>(m_height / 2),
-                         GL_RG, GL_UNSIGNED_BYTE, nullptr);
-        } else {
-            glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.buffer);
-            glReadPixels(0, 0, m_width, m_height, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        }
+        // Convert first, then issue both plane readbacks into the slot's
+        // two pack buffers. The single fence below is inserted after the
+        // second glReadPixels, so it covers the conversion passes too.
+        runNv12Conversion();
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.buffer);
+        glBindFramebuffer(GL_FRAMEBUFFER, m_yFbo);
+        glViewport(0, 0, m_width, m_height);
+        glReadPixels(0, 0, m_width, m_height, GL_RED, GL_UNSIGNED_BYTE, nullptr);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.uvBuffer);
+        glBindFramebuffer(GL_FRAMEBUFFER, m_uvFbo);
+        glViewport(0, 0, static_cast<GLsizei>(m_width / 2), static_cast<GLsizei>(m_height / 2));
+        glReadPixels(0, 0, static_cast<GLsizei>(m_width / 2), static_cast<GLsizei>(m_height / 2),
+                     GL_RG, GL_UNSIGNED_BYTE, nullptr);
         pbo.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
         if (!pbo.fence) {
             // Fence creation can fail under an out-of-memory/GL error. Finish
@@ -581,7 +521,6 @@ public:
     /// `maxWait` is normally zero, which polls without blocking. Stale frames
     /// from a discarded attempt are recycled as soon as their fence completes.
     int pollPbo(uint64_t generation, std::chrono::nanoseconds maxWait) {
-        if (!m_pboActive) return -1;
         const auto deadline = Clock::now() + maxWait;
         for (;;) {
             int oldest = -1;
@@ -628,7 +567,7 @@ public:
     /// 1080p playtest (p50 copy ~0.7 ms instead of ~1.0 ms).
     bool copyPbo(int slot, uint8_t* buffer, size_t bufferSize,
                  DurationHistogram* copyTiming = nullptr) {
-        if (!m_pboActive || slot < 0 || slot >= static_cast<int>(kPboCount)) return false;
+        if (slot < 0 || slot >= static_cast<int>(kPboCount)) return false;
         auto& pbo = m_pbo[static_cast<size_t>(slot)];
         if (!pbo.pending) return false;
 
@@ -639,24 +578,17 @@ public:
             glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &oldPbo);
             auto copyBegin = copyTiming ? Clock::now() : Clock::time_point{};
             GLenum error = GL_NO_ERROR;
-            if (m_nv12Active) {
-                // Two sub-data copies (Y, then UV) timed together into
-                // pboCopy, matching the sync path's plane layout.
-                const size_t yBytes = static_cast<size_t>(m_width) * m_height;
-                glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.buffer);
-                glGetBufferSubData(GL_PIXEL_PACK_BUFFER, 0,
-                                   static_cast<GLsizeiptr>(yBytes), buffer);
-                error = glGetError();
-                glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.uvBuffer);
-                glGetBufferSubData(GL_PIXEL_PACK_BUFFER, 0,
-                                   static_cast<GLsizeiptr>(bytes - yBytes), buffer + yBytes);
-                if (error == GL_NO_ERROR) error = glGetError();
-            } else {
-                glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.buffer);
-                glGetBufferSubData(GL_PIXEL_PACK_BUFFER, 0,
-                                   static_cast<GLsizeiptr>(bytes), buffer);
-                error = glGetError();
-            }
+            // Two sub-data copies (Y, then UV) timed together into pboCopy,
+            // matching the NV12 plane layout in the queue slot.
+            const size_t yBytes = static_cast<size_t>(m_width) * m_height;
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.buffer);
+            glGetBufferSubData(GL_PIXEL_PACK_BUFFER, 0,
+                               static_cast<GLsizeiptr>(yBytes), buffer);
+            error = glGetError();
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.uvBuffer);
+            glGetBufferSubData(GL_PIXEL_PACK_BUFFER, 0,
+                               static_cast<GLsizeiptr>(bytes - yBytes), buffer + yBytes);
+            if (error == GL_NO_ERROR) error = glGetError();
             ok = error == GL_NO_ERROR;
             if (!ok && m_copyFailureLogs < 3) {
                 geode::log::warn("PBO copy failed (GL error {:#x})",
@@ -676,13 +608,13 @@ public:
     }
 
 private:
-    // Five in-flight readbacks hide multi-tick GPU latency at 4K (~166 MB
+    // Five in-flight readbacks hide multi-tick GPU latency at 4K (~62 MB
     // VRAM there); poll/copy still harvest only the oldest ready frame.
     static constexpr size_t kPboCount = 5;
 
     struct PboSlot {
         // NV12 splits the slot: `buffer` holds Y, `uvBuffer` holds the
-        // interleaved UV plane. RGBA uses only `buffer` (uvBuffer stays 0).
+        // interleaved UV plane.
         GLuint buffer = 0;
         GLuint uvBuffer = 0;
         GLsync fence = nullptr;
@@ -692,9 +624,9 @@ private:
     };
 
     size_t frameBytes() const {
-        // Single source of truth for the frame byte size (Step 2.2): the
-        // shared protocol derivation follows the effective pixel format.
-        return protocol::frameBytes(m_width, m_height, m_nv12Active);
+        // Single source of truth for the frame byte size: the shared
+        // protocol derivation for the NV12 pixel format.
+        return protocol::frameBytes(m_width, m_height, true);
     }
 
     bool createPboRing() {
@@ -718,23 +650,18 @@ private:
                 return false;
             }
             glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.buffer);
-            if (m_nv12Active) {
-                const size_t yBytes = static_cast<size_t>(m_width) * m_height;
-                glBufferData(GL_PIXEL_PACK_BUFFER,
-                             static_cast<GLsizeiptr>(yBytes), nullptr, GL_STREAM_READ);
-                glGenBuffers(1, &pbo.uvBuffer);
-                if (!pbo.uvBuffer) {
-                    glBindBuffer(GL_PIXEL_PACK_BUFFER, oldPbo);
-                    destroyPboRing();
-                    return false;
-                }
-                glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.uvBuffer);
-                glBufferData(GL_PIXEL_PACK_BUFFER,
-                             static_cast<GLsizeiptr>(yBytes / 2), nullptr, GL_STREAM_READ);
-            } else {
-                glBufferData(GL_PIXEL_PACK_BUFFER,
-                             static_cast<GLsizeiptr>(frameBytes()), nullptr, GL_STREAM_READ);
+            const size_t yBytes = static_cast<size_t>(m_width) * m_height;
+            glBufferData(GL_PIXEL_PACK_BUFFER,
+                         static_cast<GLsizeiptr>(yBytes), nullptr, GL_STREAM_READ);
+            glGenBuffers(1, &pbo.uvBuffer);
+            if (!pbo.uvBuffer) {
+                glBindBuffer(GL_PIXEL_PACK_BUFFER, oldPbo);
+                destroyPboRing();
+                return false;
             }
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo.uvBuffer);
+            glBufferData(GL_PIXEL_PACK_BUFFER,
+                         static_cast<GLsizeiptr>(yBytes / 2), nullptr, GL_STREAM_READ);
         }
         glBindBuffer(GL_PIXEL_PACK_BUFFER, oldPbo);
         if (glGetError() != GL_NO_ERROR) {
@@ -751,7 +678,6 @@ private:
             if (pbo.uvBuffer) glDeleteBuffers(1, &pbo.uvBuffer);
             pbo = {};
         }
-        m_pboActive = false;
     }
 
     void recyclePbo(PboSlot& pbo) {
@@ -764,7 +690,7 @@ private:
         pbo.pending = false;
     }
 
-    // --- NV12 GPU conversion (Step 2.3) ---
+    // --- NV12 GPU conversion ---
     //
     // Two fullscreen-triangle passes sample the finished scene texture into
     // separate FBOs: Y at full resolution and UV at half resolution from the
@@ -772,16 +698,15 @@ private:
     // coefficients (Y 16..235, chroma 16..240), matching the swscale
     // RGBA->NV12 conversion the helper used to perform (Plan section 3.1).
     // The natural quad mapping (uv = position*0.5+0.5) keeps plane row 0
-    // equal to the RGBA glReadPixels row 0, because scene-texture v=0 is
+    // equal to a full-frame readback row 0, because scene-texture v=0 is
     // framebuffer y=0; the inverted capture projection therefore makes the
-    // NV12 planes come out upright exactly like the RGBA path. Step 2.5
-    // verifies orientation and color empirically before default-on is kept.
-    bool createNv12Resources() {
+    // NV12 planes come out upright. Orientation and color were verified
+    // empirically in Step 2.5 (60.37 dB plane PSNR vs swscale).
+    bool createNv12Resources(std::string& error) {
         if (m_width % 2 != 0 || m_height % 2 != 0) {
-            geode::log::warn(
-                "NV12 GPU conversion setup failed (odd dimensions {}x{}); "
-                "falling back to RGBA readback",
-                m_width, m_height);
+            error = "odd dimensions " + std::to_string(m_width) + "x" +
+                    std::to_string(m_height);
+            geode::log::warn("NV12 GPU conversion setup failed ({})", error);
             return false;
         }
         // Clear stale errors so setup only reports failures caused here.
@@ -820,9 +745,8 @@ private:
             if (uvFragmentShader) glDeleteShader(uvFragmentShader);
             destroyNv12Resources();
             restoreState();
-            geode::log::warn(
-                "NV12 GPU conversion setup failed ({}); falling back to RGBA readback",
-                reason);
+            error = reason;
+            geode::log::warn("NV12 GPU conversion setup failed ({})", reason);
             return false;
         };
 
@@ -1008,13 +932,12 @@ void main() {
                         1.f / static_cast<float>(m_height));
         }
 
-        GLenum error = glGetError();
-        if (error != GL_NO_ERROR) {
-            return fail("GL error " + std::to_string(error) + " during setup");
+        GLenum glError = glGetError();
+        if (glError != GL_NO_ERROR) {
+            return fail("GL error " + std::to_string(glError) + " during setup");
         }
 
         restoreState();
-        m_nv12Active = true;
         geode::log::debug(
             "NV12 GPU conversion ready: Y {}x{}, UV {}x{} (GL_R8/GL_RG8)",
             m_width, m_height, m_width / 2, m_height / 2);
@@ -1041,7 +964,6 @@ void main() {
         m_ySceneLocation = -1;
         m_uvSceneLocation = -1;
         m_uvTexelSizeLocation = -1;
-        m_nv12Active = false;
     }
 
     /// Runs both conversion passes over the scene texture. Entered with the
@@ -1050,7 +972,7 @@ void main() {
     /// fullscreen triangle per plane; blend/depth/cull are disabled so the
     /// passes write exact texel values.
     void runNv12Conversion() {
-        if (!m_nv12Active || !m_yProgram || !m_uvProgram || !m_quadVao || !m_texture) return;
+        if (!m_yProgram || !m_uvProgram || !m_quadVao || !m_texture) return;
 
         GLint oldProgram = 0;
         glGetIntegerv(GL_CURRENT_PROGRAM, &oldProgram);
@@ -1118,12 +1040,8 @@ void main() {
 
     uint32_t m_width;
     uint32_t m_height;
-    // Requested by the session snapshot; effective only via m_nv12Active,
-    // which begin() sets after successful NV12 setup (Step 2.3).
-    bool m_useNv12 = false;
-    bool m_nv12Active = false;
-    // NV12 conversion targets/programs (Step 2.3); all zero unless the
-    // setup in createNv12Resources() succeeded.
+    // NV12 conversion targets/programs; all zero unless the setup in
+    // createNv12Resources() succeeded.
     GLuint m_yTexture = 0;
     GLuint m_yFbo = 0;
     GLuint m_uvTexture = 0;
@@ -1141,7 +1059,6 @@ void main() {
     GLint m_oldRBO = 0;
     std::array<PboSlot, kPboCount> m_pbo{};
     uint64_t m_pboSequence = 0;
-    bool m_pboActive = false;
     int m_copyFailureLogs = 0;
 };
 
@@ -1278,13 +1195,11 @@ void Recorder::logFrameStats(Session const& session, uint32_t sent) const {
         session.audio.peakPendingFrames(),
         session.audio.droppedFrames());
 
-    if (session.pboActive) {
-        geode::log::info(
-            "PBO readback: polls {}, ready {}, not-ready {}, issues {}, copies {}, "
-            "copy failures {}, no free buffer {}",
-            session.pboPolls, session.pboReady, session.pboNotReady, session.pboIssues,
-            session.pboCopies, session.pboCopyFailures, session.pboNoFree);
-    }
+    geode::log::info(
+        "PBO readback: polls {}, ready {}, not-ready {}, issues {}, copies {}, "
+        "copy failures {}, no free buffer {}",
+        session.pboPolls, session.pboReady, session.pboNotReady, session.pboIssues,
+        session.pboCopies, session.pboCopyFailures, session.pboNoFree);
 
     if (!session.timingEnabled) return;
 
@@ -1744,8 +1659,8 @@ arc::Future<> Recorder::runLifecycleAsync(std::shared_ptr<Session> session) {
             ? std::to_string(session->settings.audioSampleRate) + " Hz/" +
                   std::to_string(session->settings.audioChannels) + " ch"
             : "disabled",
-        session->pboActive ? "PBO async" : "synchronous",
-        session->settings.useNv12 ? "NV12" : "RGBA");
+        "PBO async",
+        "NV12");
     if (session->timingEnabled) {
         geode::log::info(
             "Startup timing: request {:.2f} ms, total {:.2f} ms (audio {:.2f}, spawn {:.2f}, "
@@ -1854,27 +1769,25 @@ bool Recorder::start(RecorderSettings settings, std::string& error) {
 
     m_session = session;
     m_renderTexture = std::make_unique<RenderTexture>(
-        session->settings.width, session->settings.height, session->settings.useNv12);
-    m_renderTexture->begin(session->settings.usePbo);
-    session->pboActive = m_renderTexture->pboActive();
-    if (session->settings.usePbo && !session->pboActive) {
-        geode::log::warn("PBO readback setup failed; using synchronous glReadPixels");
-    }
-
-    // Resolve the effective pixel format before allocating the queue and
-    // before the handshake (Steps 2.2/2.3): if NV12 setup did not succeed,
-    // downgrade this session to RGBA so the queue slot size, the capture
-    // paths, and the handshake flag always agree. FrameQueue/IPC/statistics
-    // are format-agnostic (opaque byte slots), so only the size changes.
-    if (session->settings.useNv12 && !m_renderTexture->nv12Active()) {
-        geode::log::warn(
-            "NV12 GPU readback unavailable; falling back to RGBA readback");
-        session->settings.useNv12 = false;
-        session->settings.flags = static_cast<uint32_t>(protocol::FrameFlags::None);
+        session->settings.width, session->settings.height);
+    std::string setupError;
+    if (!m_renderTexture->begin(setupError)) {
+        // NV12/PBO setup is required; there is no fallback path. Tear down
+        // like the AudioCapture failure above: nothing has been queued,
+        // connected, or installed yet, so releasing the render texture,
+        // the session, and the audio tap is the whole cleanup.
+        AudioCapture::get().stop();
+        m_renderTexture->end();
+        m_renderTexture.reset();
+        m_session.reset();
+        error = "NV12/PBO capture setup failed: " + setupError;
+        m_state.store(RecorderState::Idle, std::memory_order_release);
+        postStateChange(RecorderState::Starting, RecorderState::Idle);
+        return false;
     }
 
     const auto frameSize = protocol::frameBytes(
-        session->settings.width, session->settings.height, session->settings.useNv12);
+        session->settings.width, session->settings.height, true);
     session->queue.reset(session->settings.queueDepth, frameSize);
 
     auto director = cocos2d::CCDirector::sharedDirector();
@@ -1894,8 +1807,8 @@ bool Recorder::start(RecorderSettings settings, std::string& error) {
             ? std::to_string(session->settings.audioSampleRate) + " Hz/" +
                   std::to_string(session->settings.audioChannels) + " ch"
             : "disabled",
-        session->pboActive ? "PBO async" : "synchronous",
-        session->settings.useNv12 ? "NV12" : "RGBA");
+        "PBO async",
+        "NV12");
 
     // The game-thread cost of a start request. Everything after this point is
     // spawn/connect/handshake on the lifecycle worker.
@@ -1945,7 +1858,7 @@ void Recorder::teardownCapture(bool flushPending) {
 
 void Recorder::flushPendingFrames() {
     auto session = m_session;
-    if (!session || !m_renderTexture || !m_renderTexture->pboActive()) return;
+    if (!session || !m_renderTexture) return;
 
     // Bounded wait so a wedged GPU cannot hang the stop keybind. Normal
     // readbacks complete in well under a frame, so this is almost always empty.
@@ -2087,7 +2000,7 @@ void Recorder::discardFrames() {
 
 void Recorder::captureFrame(cocos2d::CCNode* node) {
     auto session = m_session;
-    if (!session || !isRecording()) return;
+    if (!session || !m_renderTexture || !isRecording()) return;
 
     ScopedCaptureFlag capturing(m_capturing);
     const bool timing = session->timingEnabled;
@@ -2096,9 +2009,9 @@ void Recorder::captureFrame(cocos2d::CCNode* node) {
     auto alignAudio = [&] {
         // Align PCM to the first real frame. Helper startup and the loopback
         // handshake can produce a few hundred ms of audio before any picture
-        // exists; sending it would make the muxed audio trail the video. With
-        // PBO this runs when frame 0 is issued, not when its copy is published
-        // on the next tick, so sample 0 still matches video frame 0.
+        // exists; sending it would make the muxed audio trail the video. This
+        // runs when frame 0 is issued, not when its copy is published on the
+        // next tick, so sample 0 still matches video frame 0.
         if (!session->audioGateOpen.exchange(true, std::memory_order_acq_rel)) {
             session->audio.clear();
             geode::log::debug("Audio aligned to frame 0 at sample {}",
@@ -2116,111 +2029,72 @@ void Recorder::captureFrame(cocos2d::CCNode* node) {
         }
     };
 
-    if (m_renderTexture && m_renderTexture->pboActive()) {
-        const uint64_t generation = session->queue.generation();
+    const uint64_t generation = session->queue.generation();
 
-        // Before starting a new readback, harvest the oldest completed one.
-        // Zero timeout: a frame that is not ready becomes a duplicate marker,
-        // exactly like the full synchronous queue today. (A 3 ms bounded
-        // wait was tried in the Step 2.6 follow-up and changed nothing —
-        // 170 vs 174 not-ready polls at 4K — because the stalls are
-        // multi-tick GPU backlogs, not short fence overruns; reverted.)
-        const int ready = m_renderTexture->pollPbo(generation, std::chrono::nanoseconds{0});
-        ++session->pboPolls;
-        if (ready >= 0) {
-            ++session->pboReady;
-            size_t slot = FrameQueue::kDuplicate;
-            uint64_t slotGeneration = 0;
-            const auto reserveBegin = timing ? Clock::now() : Clock::time_point{};
-            const bool reserved = session->queue.reserve(slot, slotGeneration);
-            if (timing) session->reserve.record(Clock::now() - reserveBegin);
-            if (!reserved) {
-                m_renderTexture->dropPbo(ready);
-                return;
-            }
+    // Before starting a new readback, harvest the oldest completed one.
+    // Zero timeout: a frame that is not ready becomes a duplicate marker,
+    // exactly like a full queue. (A 3 ms bounded
+    // wait was tried in the Step 2.6 follow-up and changed nothing —
+    // 170 vs 174 not-ready polls at 4K — because the stalls are
+    // multi-tick GPU backlogs, not short fence overruns; reverted.)
+    const int ready = m_renderTexture->pollPbo(generation, std::chrono::nanoseconds{0});
+    ++session->pboPolls;
+    if (ready >= 0) {
+        ++session->pboReady;
+        size_t slot = FrameQueue::kDuplicate;
+        uint64_t slotGeneration = 0;
+        const auto reserveBegin = timing ? Clock::now() : Clock::time_point{};
+        const bool reserved = session->queue.reserve(slot, slotGeneration);
+        if (timing) session->reserve.record(Clock::now() - reserveBegin);
+        if (!reserved) {
+            m_renderTexture->dropPbo(ready);
+            return;
+        }
 
-            if (slot == FrameQueue::kDuplicate) {
-                // reserve() queued the duplicate marker because the queue is full.
-                m_renderTexture->dropPbo(ready);
-                session->duplicated.fetch_add(1, std::memory_order_relaxed);
-            } else {
-                const auto copyBegin = timing ? Clock::now() : Clock::time_point{};
-                const bool copied = m_renderTexture->copyPbo(
-                    ready, session->queue.data(slot), session->queue.size(),
-                    timing ? &session->pboCopy : nullptr);
-                if (copied) {
-                    ++session->pboCopies;
-                    const auto publishBegin = timing ? Clock::now() : Clock::time_point{};
-                    session->queue.publish(slot, slotGeneration);
-                    if (timing) session->publish.record(Clock::now() - publishBegin);
-                    markCaptured();
-                } else {
-                    ++session->pboCopyFailures;
-                    session->queue.release(slot);
-                }
-            }
-        } else if (session->queue.hasLastFrame()) {
-            ++session->pboNotReady;
-            // The previous readback is still in flight; keep output paced with
-            // the worker's retained last frame instead of blocking the game.
-            session->queue.publishDuplicate();
+        if (slot == FrameQueue::kDuplicate) {
+            // reserve() queued the duplicate marker because the queue is full.
+            m_renderTexture->dropPbo(ready);
             session->duplicated.fetch_add(1, std::memory_order_relaxed);
         } else {
-            ++session->pboNotReady;
+            const auto copyBegin = timing ? Clock::now() : Clock::time_point{};
+            const bool copied = m_renderTexture->copyPbo(
+                ready, session->queue.data(slot), session->queue.size(),
+                timing ? &session->pboCopy : nullptr);
+            if (copied) {
+                ++session->pboCopies;
+                const auto publishBegin = timing ? Clock::now() : Clock::time_point{};
+                session->queue.publish(slot, slotGeneration);
+                if (timing) session->publish.record(Clock::now() - publishBegin);
+                markCaptured();
+            } else {
+                ++session->pboCopyFailures;
+                session->queue.release(slot);
+            }
         }
-
-        const int pbo = m_renderTexture->acquirePbo();
-        if (pbo >= 0 && node) {
-            ++session->pboIssues;
-            // Capture the current picture into the next pack buffer. The fence
-            // is checked on a later tick, so nothing here waits for the GPU.
-            m_renderTexture->renderAndIssuePbo(
-                node, pbo, session->queue.generation(),
-                timing ? &session->render : nullptr,
-                timing ? &session->readback : nullptr);
-            alignAudio();
-        } else if (pbo < 0) {
-            ++session->pboNoFree;
-        }
-
-        if (timing) session->frameTotal.record(Clock::now() - frameBegin);
-        return;
-    }
-
-    size_t slot = FrameQueue::kDuplicate;
-    uint64_t generation = 0;
-    const auto reserveBegin = timing ? Clock::now() : Clock::time_point{};
-    const bool reserved = session->queue.reserve(slot, generation);
-    if (timing) {
-        session->reserve.record(Clock::now() - reserveBegin);
-    }
-    if (!reserved) return;
-
-    if (slot == FrameQueue::kDuplicate) {
+    } else if (session->queue.hasLastFrame()) {
+        ++session->pboNotReady;
+        // The previous readback is still in flight; keep output paced with
+        // the worker's retained last frame instead of blocking the game.
+        session->queue.publishDuplicate();
         session->duplicated.fetch_add(1, std::memory_order_relaxed);
-        if (timing) {
-            session->frameTotal.record(Clock::now() - frameBegin);
-        }
-        return;
+    } else {
+        ++session->pboNotReady;
     }
 
-    // Audio may legitimately lead video: do not clear the tap here. A short
-    // lead is corrected by the helper when it muxes by sample clock.
-
-    if (m_renderTexture) {
-        m_renderTexture->capture(
-            node, session->queue.data(slot), session->queue.size(),
+    const int pbo = m_renderTexture->acquirePbo();
+    if (pbo >= 0 && node) {
+        ++session->pboIssues;
+        // Capture the current picture into the next pack buffer. The fence
+        // is checked on a later tick, so nothing here waits for the GPU.
+        m_renderTexture->renderAndIssuePbo(
+            node, pbo, session->queue.generation(),
             timing ? &session->render : nullptr,
             timing ? &session->readback : nullptr);
-    }
-    const auto publishBegin = timing ? Clock::now() : Clock::time_point{};
-    session->queue.publish(slot, generation);
-    if (timing) {
-        session->publish.record(Clock::now() - publishBegin);
+        alignAudio();
+    } else if (pbo < 0) {
+        ++session->pboNoFree;
     }
 
-    alignAudio();
-    markCaptured();
     if (timing) session->frameTotal.record(Clock::now() - frameBegin);
 }
 

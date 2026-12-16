@@ -22,9 +22,13 @@ enum class Codec : uint32_t {
 
 enum FrameFlags : uint32_t {
     None = 0,
+    // Reserved: rejected in practice. The helper requires the handshake
+    // flags to be exactly Nv12, so any other value (including FlipVertical
+    // alone or combined with Nv12, and any unknown bit) fails validation.
     FlipVertical = 1u << 0,
-    // Handshake flag: every video payload is NV12 (Y then UV, width*height*3/2
-    // bytes). Incompatible with FlipVertical (the helper rejects the combo).
+    // Required handshake flag: every video payload is NV12 (Y then UV,
+    // width*height*3/2 bytes). The helper rejects any flags value other
+    // than exactly Nv12; the mod never sends anything else.
     Nv12 = 1u << 1,
 };
 
@@ -140,6 +144,8 @@ inline bool usesNv12(const Handshake& handshake) {
     return (handshake.flags & FrameFlags::Nv12) != 0;
 }
 
+// The nv12=false form remains valid wire-format math, but the mod/helper
+// pair no longer produces it: NV12 is the only accepted pixel format.
 inline std::size_t frameBytes(uint32_t width, uint32_t height, bool nv12) {
     const std::size_t pixels =
         static_cast<std::size_t>(width) * static_cast<std::size_t>(height);

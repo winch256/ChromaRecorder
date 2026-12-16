@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Protocol v10 self-test: synthetic RGBA/NV12 video and float PCM on separate sockets."""
+"""Protocol v10 self-test: synthetic NV12 video and float PCM on separate sockets."""
 
 import argparse
 import array
@@ -67,40 +67,26 @@ def parse_tiles(value: str) -> tuple[int, int]:
     return int(columns), int(rows)
 
 
-def frame_size(width: int, height: int, pixel_format: str) -> int:
-    if pixel_format == "nv12":
-        return width * height * 3 // 2
-    return width * height * 4
+def frame_size(width: int, height: int) -> int:
+    return width * height * 3 // 2
 
 
-def make_frame(width: int, height: int, index: int, pixel_format: str) -> bytes:
-    if pixel_format == "nv12":
-        y = bytearray(width * height)
-        uv = bytearray(width * height // 2)
-        marker = (index * 2) % max(width, 1)
-        for row_idx in range(height):
-            row = row_idx * width
-            for x in range(width):
-                y[row + x] = 235 if abs(x - marker) < 8 else 40
-        uv_w = width // 2
-        uv_h = height // 2
-        for row_idx in range(uv_h):
-            row = row_idx * uv_w * 2
-            for x in range(uv_w):
-                uv[row + x * 2] = 128
-                uv[row + x * 2 + 1] = 128
-        return bytes(y) + bytes(uv)
-
-    row = bytearray(width * 4)
-    frame = bytearray(width * height * 4)
-    marker = (index * 4) % width
-    for x in range(width):
-        value = 255 if abs(x - marker) < 8 else 40
-        row[x * 4 : x * 4 + 4] = bytes((value, value // 2, 0, 255))
+def make_frame(width: int, height: int, index: int) -> bytes:
+    y = bytearray(width * height)
+    uv = bytearray(width * height // 2)
+    marker = (index * 2) % max(width, 1)
     for row_idx in range(height):
-        start = row_idx * width * 4
-        frame[start : start + len(row)] = row
-    return bytes(frame)
+        row = row_idx * width
+        for x in range(width):
+            y[row + x] = 235 if abs(x - marker) < 8 else 40
+    uv_w = width // 2
+    uv_h = height // 2
+    for row_idx in range(uv_h):
+        row = row_idx * uv_w * 2
+        for x in range(uv_w):
+            uv[row + x * 2] = 128
+            uv[row + x * 2 + 1] = 128
+    return bytes(y) + bytes(uv)
 
 
 def send_video(sock: socket.socket, index: int, payload: bytes) -> None:
@@ -159,10 +145,6 @@ def main() -> None:
     parser.add_argument("--audio-rate", type=int, default=48000)
     parser.add_argument("--audio-channels", type=int, default=2)
     parser.add_argument(
-        "--pixel-format", choices=["rgba", "nv12"], default="rgba",
-        help="video frame pixel format (handshake flag + frame size)",
-    )
-    parser.add_argument(
         "--no-audio", action="store_true",
         help="send video only (audio rate/channels become 0 in the handshake)",
     )
@@ -213,7 +195,7 @@ def main() -> None:
         raise SystemExit("audio channels must be between 1 and 8")
 
     tile_columns, tile_rows = args.tiles
-    flags = FLAG_NV12 if args.pixel_format == "nv12" else 0
+    flags = FLAG_NV12
     handshake = struct.pack(
         HANDSHAKE_FMT,
         MAGIC,
@@ -283,7 +265,7 @@ def main() -> None:
         print(f"audio leading video by {total_samples} samples")
 
     for n in range(args.frames):
-        frame = make_frame(args.width, args.height, index, args.pixel_format)
+        frame = make_frame(args.width, args.height, index)
 
         try:
             if audio_enabled and not args.audio_lead:

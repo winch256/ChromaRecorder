@@ -10,7 +10,6 @@ reports the helper's own receive timing.
 It launches a real helper against the real ffmpeg/VAAPI device by default:
 
     ./scripts/helper-throughput.py --width 3840 --height 2160 --frames 240
-    ./scripts/helper-throughput.py --pixel-format nv12 --frames 240
     ./scripts/helper-throughput.py --pattern zero --frames 240
 
 Use ``--helper``/``--ffmpeg``/``--device`` to point at a different build, and
@@ -125,33 +124,19 @@ def parse_tiles(value: str) -> tuple[int, int]:
     return int(columns), int(rows)
 
 
-def frame_size(width: int, height: int, pixel_format: str) -> int:
-    if pixel_format == "nv12":
-        return width * height * 3 // 2
-    return width * height * 4
+def frame_size(width: int, height: int) -> int:
+    return width * height * 3 // 2
 
 
-def build_frame(width: int, height: int, pattern: str, pixel_format: str) -> bytes:
-    size = frame_size(width, height, pixel_format)
+def build_frame(width: int, height: int, pattern: str) -> bytes:
+    size = frame_size(width, height)
     if pattern == "zero":
         return bytes(size)
     if pattern == "noise":
         return random.Random(0x4B3630).randbytes(size)
-    if pixel_format == "nv12":
-        # Cheap vertical stripes in Y, neutral chroma (128) in UV.
-        y_row = bytes(((x * 3) & 0xFF) for x in range(width))
-        return y_row * height + bytes((128,)) * (width * height // 2)
-    # Default: cheap vertical stripes with a 4-byte RGBA stride. This mirrors
-    # the self-test's content and keeps the output small.
-    row = bytearray(width * 4)
-    for x in range(width):
-        value = (x * 3) & 0xFF
-        row[x * 4 : x * 4 + 4] = bytes((value, value // 2, 255 - value, 255))
-    frame = bytearray(size)
-    for y in range(height):
-        start = y * width * 4
-        frame[start : start + len(row)] = row
-    return bytes(frame)
+    # Cheap vertical stripes in Y, neutral chroma (128) in UV.
+    y_row = bytes(((x * 3) & 0xFF) for x in range(width))
+    return y_row * height + bytes((128,)) * (width * height // 2)
 
 
 def tail(path: str, lines: int = 40) -> str:
@@ -201,8 +186,6 @@ def main() -> int:
     parser.add_argument("--tiles", type=parse_tiles, default=(0, 0))
     parser.add_argument("--tile-groups", type=int, default=1)
     parser.add_argument("--pattern", choices=["stripes", "noise", "zero"], default="stripes")
-    parser.add_argument("--pixel-format", choices=["rgba", "nv12"], default="rgba",
-                        help="video frame pixel format (handshake flag + frame size)")
     parser.add_argument("--workdir", default=None,
                         help="where the temporary output/log files are kept "
                              "(default: <bottle>/drive_c/vaapi-recorder-throughput)")
@@ -227,7 +210,7 @@ def main() -> int:
     os.makedirs(args.workdir, exist_ok=True)
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    stem = f"throughput-{stamp}-{args.width}x{args.height}-{args.pixel_format}-{args.frames}f"
+    stem = f"throughput-{stamp}-{args.width}x{args.height}-{args.frames}f"
     output = os.path.join(args.workdir, stem + ".mp4")
     helper_log = os.path.join(args.workdir, stem + ".helper.log")
     port, audio_port = pick_ports()
@@ -252,8 +235,8 @@ def main() -> int:
     ]
 
     print(f"helper: {args.helper}")
-    print(f"frame:  {args.width}x{args.height} {args.pattern} {args.pixel_format} "
-          f"({frame_size(args.width, args.height, args.pixel_format)} bytes), {args.frames} frames")
+    print(f"frame:  {args.width}x{args.height} {args.pattern} nv12 "
+          f"({frame_size(args.width, args.height)} bytes), {args.frames} frames")
     log_handle = open(helper_log + ".stdout", "w", encoding="utf-8")
     started = time.monotonic()
     proc = subprocess.Popen(helper_cmd, stdout=log_handle, stderr=subprocess.STDOUT)
@@ -265,7 +248,7 @@ def main() -> int:
             args.width, args.height, args.fps, CODEC_AV1,
             args.quality, args.async_depth, args.b_depth, args.gop,
             tile_columns, tile_rows, args.tile_groups,
-            FLAG_NV12 if args.pixel_format == "nv12" else 0,  # flags (no flip)
+            FLAG_NV12,  # flags (no flip)
             0, 0,  # audio disabled so the harness measures video only
         )
         sock.sendall(handshake)
@@ -278,7 +261,7 @@ def main() -> int:
             raise SystemExit("helper rejected the handshake")
         actual_output = ack_path[:path_length].decode("utf-8", "replace")
 
-        frame = build_frame(args.width, args.height, args.pattern, args.pixel_format)
+        frame = build_frame(args.width, args.height, args.pattern)
         payload_size = len(frame)
         send_start = time.monotonic()
         last_report = send_start

@@ -2,7 +2,7 @@
 
 Status: **implemented**. The in-game harness, host runner/verifier, case suite,
 golden-frame check, and REC-button UI assertions are in place. The full matrix
-(32 cases plus the force-TPS cross-checks) passes in the dedicated `Geometry Dash
+(28 cases plus the force-TPS cross-checks) passes in the dedicated `Geometry Dash
 Auto Testing` bottle and writes evidence under `$OUTPUT_DIR`.
 
 The suite complements `docs/TESTING.md`; it does not replace manual
@@ -200,8 +200,6 @@ Job fields:
 | `level.embedded` | `auto_flat`, `auto_death`, or `auto_shader` |
 | `launch` | `recordButton` to exercise the level-info REC control |
 | `record` | Recorder overrides; omitted values use the documented defaults |
-| `record.usePbo` | `true` (default) for the PBO async readback path, `false` for synchronous `glReadPixels` |
-| `record.useNv12` | `true` (default) for GPU NV12 conversion/readback, `false` for RGBA transfer |
 | `record.debugTiming` | Enable per-session timing lines |
 | `record.output` / `record.outputDirectory` | Override the output file/directory; accepts Unix, `Z:\`, or `C:\` paths |
 | `record.helperPath` / `record.ffmpegPath` / `record.device` | Override runtime paths; accepts Unix, `Z:\`, or `C:\` paths |
@@ -401,18 +399,15 @@ playtest run, then rebuild normally to return the bottle to a release install.
 | `flat-video` | `auto_flat` | completes, audio off | AV1 only, no audio stream |
 | `flat-30fps` | `auto_flat` | completes, 30 FPS | frame count/duration |
 | `flat-120fps` | `auto_flat` | completes, 120 FPS | frame count/duration |
-| `auto-shader` | `auto_shader` | completes, audio off | golden-frame RGB error, orientation (NV12 on) |
-| `auto-shader-rgba` | `auto_shader` | completes, audio off, `useNv12:false` | same golden frame on the RGBA path (Step 2.5 A/B) |
-| `flat-video-rgba` | `auto_flat` | completes, audio off, `useNv12:false` | RGBA mirror of `flat-video` for size/bitrate A/B |
+| `auto-shader` | `auto_shader` | completes, audio off | golden-frame RGB error, orientation |
 | `flat-record-button` | `auto_flat`, `recordButton` | completes | REC geometry, notifications/icons, no control overlap |
 | `async-start` | `auto_flat` | stop after 90 frames | `Start request` < 50 ms, overlap probe rejected |
 | `force-tps-on` | `auto_flat` | completes, force-TPS | duration/counters + cross-run match |
 | `force-tps-off` | `auto_flat` | completes, no force-TPS | duration/counters + cross-run match |
 | `queue-depth-1` | `auto_flat` | completes, queue depth 1 | no crash, handoff dropped 0, duplicates bounded (PBO startup) |
 | `queue-depth-8` | `auto_flat` | completes, queue depth 8 | same |
-| `pbo-readback` | `auto_flat` | completes, PBO on | `readback PBO async`, no setup failure, handoff clean |
-| `pbo-disabled` | `auto_flat` | completes, PBO off | `readback synchronous`, no setup failure, handoff clean |
-| `pbo-queue1-audio` | `auto_flat` | completes, PBO on, queue depth 1, audio on | audio/video counters, `dropped 0`, bounded duplicates |
+| `pbo-readback` | `auto_flat` | completes | `readback PBO async`, no setup failure, handoff clean |
+| `pbo-queue1-audio` | `auto_flat` | completes, queue depth 1, audio on | audio/video counters, `dropped 0`, bounded duplicates |
 | `stop-after-frames` | `auto_flat` | stop after 150 frames | reason, final status frames |
 | `stop-after-seconds` | `auto_flat` | stop after 1.5 s | reason, final status frames |
 | `complete-fixed` | `auto_flat` | `recorderStop`, fixed delay 0.5 s | production auto-stop, actual handoff-frame delay |
@@ -453,7 +448,7 @@ Each case carries a `_verify` block. Supported fields:
 `minDurationSeconds`, `maxDurationSeconds`, `soakCycles`, `forceTps`, `queueDepth`,
 `frameHandoff`, `fixedDelaySeconds`, `fixedDelayFromHandoff`,
 `expectedStatusFrames`, `statusFrameTolerance`, `maxStartRequestMs`,
-`requireOverlapProbe`, `goldenFrame`, `useNv12`, `usePbo`,
+`requireOverlapProbe`, `goldenFrame`,
 `logMarkers`, `forbidLogMarkers`,
 `logMarkerCounts`, `omitLogMarkers`, `helperLogMarkers`,
 `forbidHelperLogMarkers`, `helperDiscardLogs`, `forbidHelperDiscardLog`,

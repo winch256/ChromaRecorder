@@ -278,15 +278,10 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
         : queueDepth;
     settings.audioEnabled = overrides.audioEnabled.value_or(boolSetting("record-audio"));
     settings.debugTiming = overrides.debugTiming.value_or(boolSetting("debug-timing"));
-    settings.usePbo = overrides.usePbo.value_or(boolSetting("use-pbo"));
-    settings.useNv12 = overrides.useNv12.value_or(boolSetting("nv12-readback"));
-    // Handshake pixel-format flag (Step 2.2): NV12 payloads are
-    // width*height*3/2 bytes instead of RGBA width*height*4, and every
-    // frame-size derivation follows this flag. FlipVertical is never set, so
-    // the helper's FlipVertical+Nv12 rejection cannot trigger.
-    settings.flags = settings.useNv12
-        ? static_cast<uint32_t>(protocol::FrameFlags::Nv12)
-        : static_cast<uint32_t>(protocol::FrameFlags::None);
+    // Handshake pixel-format flag: NV12 payloads are width*height*3/2 bytes,
+    // and every frame-size derivation follows this flag. NV12 is the only
+    // format the helper accepts, so the flag is set unconditionally.
+    settings.flags = static_cast<uint32_t>(protocol::FrameFlags::Nv12);
     // Snapshot the per-frame auto-stop/visual settings with the session. The
     // game hooks then read these without touching Mod storage every frame.
     settings.endscreenSeconds = std::clamp(

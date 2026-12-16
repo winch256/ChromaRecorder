@@ -33,7 +33,7 @@ regression harness.
 
 - **AMD 1080p AV1 padding:** coded `1920x1082`; display may include the two padded rows.
 - **Music-end signal:** uses background music channel `isPlaying()`. It captures the tail while the song plays, but does not wait for the completion fanfare if music already ended.
-- **Force TPS cost:** real-time-correct, but the PBO copy/`glReadPixels` fallback and extra simulation can still hurt performance.
+- **Force TPS cost:** real-time-correct, but the PBO copy and extra simulation can still hurt performance. NV12+PBO setup is required with no fallback: if it fails, recording start fails explicitly instead of recording degraded video.
 - **Old Wine helper-start crash:** one pre-probe session ended after `Launching helper` with no diagnostic lines; not reproduced since probe removal. Investigate only if it recurs.
 - **A/V drift from missing render frames:** understood and intentionally deferred; do not implement duplicate-frame audio-clock compensation unless requested.
 - **Speedhack clock mismatch:** video is emitted on simulation time while PCM is captured in real time. At Speedhack ≠ 1 the audio track is shorter than the video (about half at 2x), and the music-end wait tail grows in simulation time. Known and deferred; time-stretch or re-clock the PCM to the effective game speed if this becomes a requirement.

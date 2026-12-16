@@ -72,10 +72,10 @@ Additional protocol v10 cases, each with a fresh output path and helper process:
 
 * `--audio-lead`: all PCM is sent before the first video frame. It must still succeed with 96,000 samples and no `gap` in the helper log; this proves audio is not paced by frame index.
 * `--no-audio`: the helper must not open the PCM socket and the MP4 must have no audio stream.
-* `--pixel-format nv12` (with and without audio): frame payloads are `w*h*3/2` bytes and the output is a valid AV1 MP4 (`nb_frames` matches, no audio stream for `--no-audio`). The scripted matrix also covers a 4K NV12 no-audio case.
+* NV12 framing is the only transport (with and without audio): frame payloads are `w*h*3/2` bytes and the output is a valid AV1 MP4 (`nb_frames` matches, no audio stream for `--no-audio`). The scripted matrix also covers a 4K NV12 no-audio case.
 * `--abort`: no MP4, `.status.json`, or `.ffmpeg.log` may be created, and the helper log must say `recording aborted`.
 * Abort before the PCM client connects (e.g. video handshake followed immediately by `index=0xFFFFFFFD`): the helper must exit silently with `recording aborted before PCM client connected` and still leave no artifacts.
-* `--reset-after 30 --reset-after 60` (RGBA and NV12): only the final 60 frames/48,000 samples survive, with two `discarding attempt` lines.
+* `--reset-after 30 --reset-after 60`: only the final 60 frames/48,000 samples survive, with two `discarding attempt` lines.
 * `--drop-without-final` (audio on and video-only): both sockets close without `FINAL`; the helper must publish nothing and leave no MP4/status/log artifact.
 * `--kill-after N`: the client disappears mid-stream; no publish, no orphan, no `/dev/shm` leftovers.
 * `--hung-client`: the client handshakes and then stops sending; the helper aborts within `--watchdog-seconds` and leaves no artifacts.
@@ -95,13 +95,12 @@ Add `--debug-timing` to the helper to log the per-session timing line.
 
 `scripts/helper-selftest.py` builds each frame in Python and cannot measure
 pipeline throughput at 4K. Use the prebuilt-frame sender instead; it launches a
-real helper, sends one prebuilt frame (RGBA or NV12) repeatedly with the same
+real helper, sends one prebuilt NV12 frame repeatedly with the same
 separate header/payload writes as the mod, and reports the helper's own
 `receive=` rate:
 
 ```sh
 ./scripts/helper-throughput.py --flatpak                     # 4K, 240 frames
-./scripts/helper-throughput.py --pixel-format nv12           # 4K NV12, 240 frames
 ./scripts/helper-throughput.py --flatpak --width 1920 --height 1080
 ./scripts/helper-throughput.py --pattern zero                # host ffmpeg
 ```
@@ -109,9 +108,10 @@ separate header/payload writes as the mod, and reports the helper's own
 Expected on the baseline machine: `ok=True`, 4K receive ~45–48 fps after the
 Step 1.1 pipe enlargement (Step 1.4 median 46.45 fps, inside the expected
 45–55 fps range; the pre-1.1 baseline was ~39–41 fps, see `docs/archive/BASELINE.md`),
-1080p ~185–200 fps. With `--pixel-format nv12` the same 4K sender measured a
-173.11 fps median in the Step 2.4 A/B (173.11 / 172.36 / 175.63 fps vs an RGBA
-median of 49.22 fps the same session), so the helper receive loop is no longer
+1080p ~185–200 fps. (Historical Step 2.4 A/B, before NV12 became the only
+transport: the same 4K sender measured a 173.11 fps NV12 median vs an RGBA
+median of 49.22 fps the same session; do not compare future numbers against
+the RGBA baselines.) The helper receive loop is no longer
 the bottleneck at NV12 sizes. Run several times and compare medians; synthetic
 content is a pipeline ceiling, not a DEGAUSS measurement. Artifacts are kept
 under `<bottle>/drive_c/vaapi-recorder-throughput/`.
@@ -266,9 +266,9 @@ background helper launch.
 
 ### PBO readback check
 
-* With **Async PBO Readback** on (default), start a take and confirm the Geode log's `Recording requested`/`Recording started` lines end with `readback PBO async`, the `PBO setup:` debug line shows `pboCount=5`, followed later by a `PBO readback: polls ..., ready ..., not-ready ..., issues ..., copies ..., copy failures 0, no free buffer ...` line. The final `Timing` line gains a `pbo copy` p50/p95.
+* Start a take and confirm the Geode log's `Recording requested`/`Recording started` lines end with `readback PBO async, format NV12`, the `PBO setup:` debug line shows `pboCount=5`, followed later by a `PBO readback: polls ..., ready ..., not-ready ..., issues ..., copies ..., copy failures 0, no free buffer ...` line. The final `Timing` line gains a `pbo copy` p50/p95.
 * Confirm video is upright and matches the preview, including a shader level. The FBO render, projection delegate, and `ShaderLayer` flip are unchanged, so any visual regression is a blocker.
-* Enable **Log Timing Stats** and compare `readback` and `pbo copy`: `readback` should be tens of microseconds (async issue), the data movement should appear in `pbo copy`, and `frame` p50 should be lower than the synchronous path at the same settings.
+* Enable **Log Timing Stats** and compare `readback` and `pbo copy`: `readback` should be tens of microseconds (async issue), and the data movement should appear in `pbo copy`.
 
 For performance evidence, enable **Log Timing Stats**, leave **Force TPS**
 off, and record the same demanding level several times with two builds. Keep
@@ -276,38 +276,28 @@ resolution, FPS, audio, queue depth, and game settings fixed. Save the Geode log
 after each take and compare `frame` p50/p95/p99, `render` p50/p95,
 `readback`/`pbo copy` p50/p95, and frame handoff duplicate/drop counts. Also inspect
 the resulting video for orientation and shader/visual regressions.
-* Disable **Async PBO Readback**, record again, and confirm the log says `readback synchronous`, `pbo copy` is `0.000/0.000`, and the video still finalizes with `duplicated 0`, `dropped 0`, and clean audio.
-* Set **Frame Queue Depth** to 1 with PBO on and record at 1080p/60. Gameplay must stay responsive, video `dropped` must stay 0 for the live attempt, and audio `dropped` must stay 0 even if video `duplicated` rises.
+* Set **Frame Queue Depth** to 1 and record at 1080p/60. Gameplay must stay responsive, video `dropped` must stay 0 for the live attempt, and audio `dropped` must stay 0 even if video `duplicated` rises.
 * Press stop while the log is still in `Recording`; confirm the last captured frame is not lost (`sent` covers `captured`) and the flush does not hang the game (the bounded wait is 100 ms).
-* Automated coverage: `./scripts/playtest/run.sh --case pbo-readback`, `--case pbo-disabled`, and `--case pbo-queue1-audio`.
+* Automated coverage: `./scripts/playtest/run.sh --case pbo-readback` and `--case pbo-queue1-audio`.
 
 ### NV12 quality equivalence check (Step 2.5)
 
-The GPU conversion must produce the same pixels swscale produced from the
-RGBA path (BT.601 limited), or the `nv12-readback` default-on is not safe.
-One automated half and one manual half. (Plane-level equivalence was
-verified during Step 2.5 — 60.37 dB average PSNR vs swscale, flipped
-reference 20.49 dB — and the one-off dump harness used for that check was
+NV12 is now the only capture format. Plane-level equivalence with swscale
+was verified during Step 2.5 — 60.37 dB average PSNR vs swscale (flipped
+reference 20.49 dB) — and the one-off dump harness used for that check was
 removed in the post-plan cleanup; see the Step 2.5 result in
-`docs/archive/4K60-PERFORMANCE-PLAN.md`.)
+`docs/archive/4K60-PERFORMANCE-PLAN.md` and the Step 2.5 section of
+`docs/archive/BASELINE.md` for the historical A/B numbers (golden-frame
+0.44 vs 0.43 mean RGB error, limit 18; deterministic playtest pair within
++0.81% on size/bitrate). Those A/B cases no longer exist.
 
-* **End-to-end statistics (automated):** `./scripts/playtest/run.sh
-  --case auto-shader` (NV12 on) and `--case auto-shader-rgba` (off) must
-  both pass the same golden frame (measured mean RGB error 0.44 vs 0.43,
-  limit 18), and `--case flat-video` vs `--case flat-video-rgba` outputs
-  must probe within ~2% on file size/video bitrate (measured +0.81%),
-  same frame count, `color_range=tv` in both. Do not compare the two
-  encodes pixel-by-pixel: AV1 decisions diverge on ±1 LSB input
-  differences, so compare statistics, per the plan.
-* **Manual DEGAUSS A/B:** record DEGAUSS at 1080p60 twice with identical
-  settings except **NV12 GPU Readback** off then on. Compare `ffprobe`
-  size/bitrate (within ~2% for comparable runs), confirm
-  `color_range=tv` in both, and scrub both files for hue shift. The
-  plane-level gate passing does not replace the visual scrub. Passed
-  2026-12-14 (see the Step 2.5 section of `docs/archive/BASELINE.md`): identical
-  visuals by eye, `color_range=tv` in both, size +2.73% / video bitrate
-  +2.83% on non-frame-aligned manual runs (deterministic playtest pair:
-  +0.81%).
+* **End-to-end (automated):** `./scripts/playtest/run.sh --case auto-shader`
+  must pass the NV12 golden frame, and `--case flat-video` must probe as
+  AV1 with `color_range=tv` and the expected frame count.
+* **Manual DEGAUSS scrub:** record DEGAUSS at 1080p60, confirm
+  `color_range=tv`, and scrub the file for hue shift. The historical
+  off/on A/B passed 2026-12-14; the plane-level gate passing did not
+  replace the visual scrub then, and it does not now.
 
 ### State ownership checks
 

@@ -32,11 +32,13 @@ pixel-format handshake flag (frame byte size follows the flag).
 | `kAbortFrameIndex` | `0xFFFFFFFD` | discard everything, end session |
 
 Codec: `Codec::AV1 = 2` is the only value. Frame flags:
-`FrameFlags::FlipVertical = 1 << 0` requests a vertical flip (helper `vflip`
-filter; RGBA only), and `FrameFlags::Nv12 = 1 << 1` selects NV12 transport
-(payload is `width * height * 3/2` bytes: Y plane then interleaved UV plane).
-`FlipVertical` and `Nv12` are mutually exclusive; the helper rejects a handshake
-that sets both or any unknown bit. `MessageType::Video = 0`.
+`FrameFlags::Nv12 = 1 << 1` selects NV12 transport (payload is
+`width * height * 3/2` bytes: Y plane then interleaved UV plane) and is
+required: the helper rejects any handshake whose `flags` value is not
+exactly `Nv12`. That includes `None` (RGBA handshakes), `FlipVertical`
+(`1 << 0`, reserved and rejected in practice), any combination, and any
+unknown bit. The mod never sends anything but exactly `Nv12`.
+`MessageType::Video = 0`.
 
 ## Message layouts
 
@@ -102,14 +104,14 @@ The helper replies with an `Ack`; the mod checks only `accepted`.
 | `index` | `u32` | frame index or control value |
 | `type` | `u32` | `MessageType::Video` (0) |
 
-For a normal frame, `size` is the byte size for the handshake's pixel format:
-`width * height * 4` for RGBA8 (default, no `Nv12` flag) or
-`width * height * 3/2` for NV12 (`Nv12` flag set). RGBA payloads are one row per
-scanline in the capture path's native orientation. NV12 payloads are a full-size
-Y plane followed by a half-size interleaved UV plane, in the same row order the
-mod produced. If `FrameFlags::FlipVertical` is set (RGBA only), the helper
-reverses row order before encoding; the current mod compensates with its
-projection instead and normally sends no flip flag. The helper requires `index`
+For a normal frame, `size` is the byte size for the handshake's pixel format.
+NV12 is the only accepted format, so `size` is `width * height * 3/2`
+(`Nv12` flag required): a full-size Y plane followed by a half-size
+interleaved UV plane, in the same row order the mod produced. RGBA
+handshakes (flags `None`) are rejected, so no RGBA payload is ever produced
+by the mod/helper pair; `width * height * 4` remains only as wire-format
+math in `protocol::frameBytes(w, h, false)`. The mod compensates row order
+with its projection; there is no flip flag in practice. The helper requires `index`
 to equal its current frame count (starting at 0 for each attempt). There is no
 explicit duplicate flag: a resent/duplicate frame is simply the next index with
 a previously captured payload.
@@ -190,9 +192,8 @@ The path in `FinalStatus` is authoritative: the helper may have picked a differe
    for the audio client while also watching the video socket for an early abort
    (any early video payload is treated as canceled).
 5. Mod connects the PCM socket, sends `AudioHandshake`, and reads `Ack`.
-6. Helper starts ffmpeg (rawvideo in the handshake pixel format on stdin →
-   VAAPI AV1 in `/dev/shm`: RGBA goes through the `format=nv12` CPU conversion,
-   NV12 is a pure `hwupload`).
+6. Helper starts ffmpeg (NV12 rawvideo on stdin → VAAPI AV1 in `/dev/shm`:
+   a pure `hwupload`, no CPU pixel-format conversion).
 7. Mod streams video frames and sample-indexed PCM continuously. The mod gates the
    PCM worker until the first real video frame and clears the ring at the producer's
    current head, so audio sample 0 matches video frame 0. Audio is the clock; video
@@ -221,8 +222,8 @@ artifacts at all; the helper log is the only diagnostic.
 The helper rejects a handshake unless: magic/version/token match; dimensions are
 non-zero and even; fps is non-zero; codec is AV1; quality is 1–51; async depth is
 1–64; B-depth is 1–4; GOP is 1–10000; tile columns/rows are both zero or both
-non-zero and ≤ 4; tile groups are 1–16; flags must not combine `FlipVertical` with `Nv12` or set
-unknown bits; and audio is either fully disabled or has a
+non-zero and ≤ 4; tile groups are 1–16; flags must be exactly `Nv12` (RGBA handshakes and any
+`FlipVertical`/unknown bit are rejected); and audio is either fully disabled or has a
 rate in 8000–192000 with 1–8 channels. The audio handshake must also match the video
 handshake's token, rate, and channel count.
 
@@ -231,8 +232,9 @@ handshake's token, rate, and channel count.
 Bump `kVersion` for any layout or semantic change; both sides must reject a mismatch.
 
 v9 made the commit rule explicit; v10 keeps it unchanged and adds only the
-`Nv12` pixel-format handshake flag (frame byte size follows the flag;
-`FlipVertical`+`Nv12` and unknown flag bits are rejected):
+`Nv12` pixel-format handshake flag (frame byte size follows the flag). The
+helper now requires `flags` to be exactly `Nv12`; RGBA handshakes, any
+`FlipVertical` value, and unknown flag bits are rejected:
 
 - `kVersion = 10` (v9: `9`).
 - `FINAL` carries the expected video frame count and audio sample count; the helper

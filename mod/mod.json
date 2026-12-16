@@ -90,25 +90,13 @@
     "frame-queue-depth": {
       "type": "int",
       "name": "Frame Queue Depth",
-      "description": "Buffered frames between capture and IPC. Higher values smooth out socket stalls but use more RAM (about 33 MB per frame at 4K in RGBA mode, 12 MB in NV12 mode); when full, the recorder sends duplicate frames instead of blocking gameplay.",
+      "description": "Buffered frames between capture and IPC. Higher values smooth out socket stalls but use more RAM (about 12 MB per frame at 4K in NV12 mode); when full, the recorder sends duplicate frames instead of blocking gameplay.",
       "default": 8,
       "min": 1,
       "max": 8,
       "control": {
         "slider": true
       }
-    },
-    "use-pbo": {
-      "type": "bool",
-      "name": "Async PBO Readback",
-      "description": "Reads frames through a small pixel-pack-buffer ring instead of waiting for glReadPixels on the game thread. Disable to fall back to synchronous readback if a driver shows corruption or instability under Wine.",
-      "default": true
-    },
-    "nv12-readback": {
-      "type": "bool",
-      "name": "NV12 GPU Readback",
-      "description": "Converts captured frames to NV12 on the GPU before transfer to the helper (12 MB per frame at 4K instead of 33 MB RGBA). Disable to fall back to RGBA transfer if colors are corrupted on a driver.",
-      "default": true
     },
     "debug-timing": {
       "type": "bool",

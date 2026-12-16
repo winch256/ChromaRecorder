@@ -16,7 +16,7 @@ covers the runtime process/data-flow design.
 │  │   → v10 handshake + output path    │   TCP    │ bind 127.0.0.1:27184 (PCM)           │  │
 │  │   ← Ack with planned path         │◄─────────┤ plan free output path                │  │
 │  │ FMOD DSP → lock-free ring ────────┼─ TCP PCM►│ sample-indexed f32le → RAM PCM file  │  │
-│  │ FBO capture + PBO readback        ├─────────►│ NV12/RGBA frames → ffmpeg stdin      │  │
+│  │ FBO capture + PBO readback        ├─────────►│ NV12 frames → ffmpeg stdin           │  │
 │  │ death/respawn → discard control   ├─────────►│ kill ffmpeg, clear RAM files         │  │
 │  │   ← fresh Ack (new planned path)  │◄─────────┤ restart ffmpeg, keep session open    │  │
 │  │ stop → final markers (both sockets)────────►│ drain PCM, wait ffmpeg, mux FLAC      │  │
@@ -114,7 +114,7 @@ still unsupported.
 
 ## Capture path (adapted from EclipseMenu)
 
-1. `start()` allocates a bounded ring of `Frame Queue Depth` pixel buffers (default 8; RGBA-sized, or NV12-sized when the `nv12-readback` conversion setup succeeds), an FBO with an RGBA8 scene texture, and (when `use-pbo` is on) a 5-buffer pixel-pack-buffer ring (NV12 slots hold separate Y and UV pack buffers). NV12 sessions additionally hold full-size Y (`GL_R8`) and half-size UV (`GL_RG8`) conversion targets plus two `#version 120` fullscreen-triangle programs; the effective format is decided by that setup before the queue is allocated or the handshake completes, so a failure downgrades the whole session to RGBA. It returns as soon as that main-thread preparation is done; the helper launch and socket handshake run on the lifecycle worker. Frames are not captured until the session reaches `Recording`.
+1. `start()` allocates a bounded ring of `Frame Queue Depth` NV12 pixel buffers (default 8), an FBO with an RGBA8 scene texture, and a 5-buffer pixel-pack-buffer ring (slots hold separate Y and UV pack buffers). It also holds full-size Y (`GL_R8`) and half-size UV (`GL_RG8`) conversion targets plus two `#version 120` fullscreen-triangle programs. NV12 conversion and PBO setup are required: if either fails, `start()` tears the session down and returns an error before the queue is allocated or the handshake completes — there is no fallback capture path. It returns as soon as that main-thread preparation is done; the helper launch and socket handshake run on the lifecycle worker. Frames are not captured until the session reaches `Recording`.
 2. If **Record Game Audio** is enabled, `AudioCapture` attaches a pass-through custom DSP to FMOD's master channel group. It copies audio unchanged to the speakers and publishes the final stereo mix into a 16-second lock-free `AudioQueue` ring without allocating or blocking on the audio thread. The audio worker stays gated until the first real video frame is published; at that point the ring is cleared at the producer's current head, so startup pre-roll is discarded and sample 0 matches video frame 0.
 3. A `CCDirectorDelegate` replaces `updateProjection()` so the FBO render uses an inverted-Y orthographic projection; combined with `glReadPixels`' bottom-up rows, the video ends up upright.
 4. On each output frame tick (`GJBaseGameLayer::update`):
@@ -123,23 +123,19 @@ still unsupported.
      publish that slot (otherwise queue a duplicate marker),
    * render `PlayLayer` into the FBO (a queue slot is reserved only when a
      completed PBO is copied),
-   * in NV12 mode, two conversion passes first (BT.601 limited-range Y at full
+   * two conversion passes first (BT.601 limited-range Y at full
      resolution, UV at half resolution from the averaged 2x2 block) render the
      scene texture into the Y/UV targets — the natural quad mapping keeps
-     plane row 0 identical to the RGBA `glReadPixels` row 0 — then
+     plane row 0 identical to a full-frame readback row 0 — then
      `glReadPixels` issues per plane (`GL_RED` for Y, `GL_RG` for UV, whose
-     byte pairs are NV12's interleaved Cb,Cr) into the slot's pack buffers;
-     in RGBA mode a single `glReadPixels(..., GL_RGBA, GL_UNSIGNED_BYTE, nullptr)`
-     with the next PBO bound. Either way: insert one `glFenceSync` after the
-     readback(s) and `glFlush` so the GPU can work on it while the game continues,
+     byte pairs are NV12's interleaved Cb,Cr) into the slot's pack buffers.
+     Insert one `glFenceSync` after the readbacks and `glFlush` so the GPU
+     can work on it while the game continues,
    * the frame is collected on a later tick, so the game thread never waits for
      `glReadPixels`.
-   The **Async PBO Readback** setting (`use-pbo`, default on) selects this path.
-   With it off, or if pack-buffer setup fails, step 4 uses the synchronous
-   `glReadPixels(..., slot)` path unchanged. The synchronous NV12 path also
-   hosts the playtest-only Step 2.5 paired dump (raw RGBA + NV12 of one
-   rendered frame next to the output, for offline plane-PSNR scoring against
-   swscale; no user setting can arm it).
+   This NV12+PBO path is the only capture path. If NV12 conversion or PBO
+   setup fails at `start()`, recording start fails with an error
+   notification instead of falling back.
 5. If every slot is still owned by the worker, the producer queues a tiny duplicate marker instead of capturing; the worker re-sends its latest frame from a dedicated swapped buffer with the next index. That buffer lets the worker release the ring slot immediately, so depth 1 still captures new frames whenever the worker catches up. A PBO frame that is not ready by the next tick also becomes a duplicate marker. Discards invalidate queued frames, the remembered frame, and any in-flight PBOs with a generation counter. Real frames and duplicate markers share one FIFO (`FrameQueue::m_ready`) in tick order, and `waitAsync()` pops only the front: a queued duplicate hold is never overtaken by a later real frame. This ordering is a correctness invariant, not an optimization target — the reverted Step 1.2 counter that prioritized real frames over pending duplicates compressed gameplay into the first ~39 s and left a frozen tail at EOF (see the Step 1.2 result in `docs/archive/4K60-PERFORMANCE-PLAN.md`).
 6. The video and audio workers own separate sockets; no ffmpeg code runs in the game process. PCM is streamed continuously with a monotonic sample index instead of being paced by video frame index, so stalls cannot cause silence padding or dropped samples after capture begins. The helper writes each contiguous chunk to `/dev/shm` and muxes by sample timing without `-shortest`. Geode logs a final `Frame handoff: sent ...` line with frame and audio counters.
 7. `LevelInfoLayer`'s small top-left **REC** button sets a pending flag then calls vanilla `onPlay()`. `PlayLayer::onEnterTransitionDidFinish()` consumes it and calls `startRecording()`, with a `GJBaseGameLayer::update()` fallback in case the scene hook runs before `PlayLayer::get()` is set. The keybind instead resets `PlayLayer` to the start then records; pressing it again stops and finalizes the session.
@@ -149,13 +145,13 @@ still unsupported.
 
 ## Frame timing
 
-When `force-tps` is enabled, `CCScheduler::update` consumes real elapsed time in fixed `1/240` s substeps. Simply replacing `dt` with `1/240` would advance game time four times too slowly at 60 fps while FMOD audio stayed in real time; substepping raises simulation precision without slowing the preview or making the PCM ring overflow. `m_gameState.m_timeWarp` plus an accumulator gate then emits frames at the configured output FPS. High TPS and the PBO copy still cost CPU; TCP backpressure no longer blocks the game thread because the frame queue absorbs bursts and falls back to duplicate frames when full. With PBO the synchronous readback stall is replaced by a ~0.7 ms `glGetBufferSubData` copy on the next tick.
+When `force-tps` is enabled, `CCScheduler::update` consumes real elapsed time in fixed `1/240` s substeps. Simply replacing `dt` with `1/240` would advance game time four times too slowly at 60 fps while FMOD audio stayed in real time; substepping raises simulation precision without slowing the preview or making the PCM ring overflow. `m_gameState.m_timeWarp` plus an accumulator gate then emits frames at the configured output FPS. High TPS and the PBO copy still cost CPU; TCP backpressure no longer blocks the game thread because the frame queue absorbs bursts and falls back to duplicate frames when full. The PBO readback replaces a synchronous readback stall with a ~0.7 ms `glGetBufferSubData` copy on the next tick.
 
 Frame emission uses simulation time, not wall time: `m_totalTime` accumulates the `dt` the layer receives (so speedhack scaling is already included) and the accumulator emits one frame per `1/fps * m_timeWarp`. PCM, in contrast, is captured from FMOD in real time. With the effective game speed at 1 — normal play, or force-TPS on its own, which substeps real time rather than scaling it — the two clocks agree. When a speedhack multiplies `dt`, the video still tracks simulation time while the audio stays real-time, so their durations diverge by the speed factor, and the music-end wait also grows in simulation time. This is a known limitation of the current clock model, not a hook-ordering issue.
 
 ## Threading
 
-* **Game/main thread:** hooks, FBO render, PBO issue/poll/copy, synchronous `glReadPixels` fallback, reserving/publishing ring slots, settings snapshot, and capture teardown. Never touches a socket and never waits for helper startup or the workers (the stop-time PBO flush is bounded to 100 ms).
+* **Game/main thread:** hooks, FBO render, PBO issue/poll/copy, reserving/publishing ring slots, settings snapshot, and capture teardown. Never touches a socket and never waits for helper startup or the workers (the stop-time PBO flush is bounded to 100 ms).
 * **FMOD audio thread:** calls the pass-through DSP, copies interleaved stereo PCM into the session's lock-free `AudioQueue`, and never allocates or waits on IPC.
 * **Lifecycle worker:** one `async::TaskHolder` task per session. It owns spawn (on
   Arc's blocking thread pool), both coroutine connect loops, the v10 handshake,
@@ -196,9 +192,8 @@ Rate control stays fixed at CQP. `0` is not exposed for `-global_quality` becaus
 | Audio socket error | Audio worker requests a full abort; both streams are discarded and no MP4 is published. |
 | Abort before PCM handshake | Helper watches the video socket while waiting for audio and exits silently, leaving no MP4, status, or log artifacts. |
 | Discard control fails | Helper sends a rejected ack or closes; mod stops capture and shows an error. |
-| PBO setup fails | One warning; capture falls back to synchronous `glReadPixels` for the session. The `use-pbo` setting is the manual opt-out. |
-| NV12 conversion setup fails | One warning with the reason (shader compile/link, incomplete FBO, odd dimensions, or GL error); the session is downgraded to RGBA before the handshake. The `nv12-readback` setting is the manual opt-out. |
-| NV12 PSNR dump fails (playtest only) | One warning; the dump is abandoned for the session and recording continues unaffected. |
+| PBO setup fails | Recording start fails with an error notification (`NV12/PBO capture setup failed: PBO ring creation failed`); the session is torn down before the queue, delegate, or handshake. |
+| NV12 conversion setup fails | One warning with the reason (shader compile/link, incomplete FBO, odd dimensions, or GL error), then recording start fails with an error notification carrying that reason; the session is torn down as above. |
 | ffmpeg exits non-zero | Helper sends reason + ffmpeg exit code and writes diagnostic `.status.json`/`.ffmpeg.log`; mod shows an error popup with the log path. |
 | Audio mux fails | Video encode result is discarded; helper reports the mux error and no partial MP4 is stored (diagnostic files may remain). |
 | GD crashes/quits | Hooks stop the session; helper's idle timeout cleans up orphans. |

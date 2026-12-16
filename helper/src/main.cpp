@@ -1,7 +1,6 @@
 // Native VAAPI encoder helper for the Wine Geometry Dash recorder prototype.
-// Receives framed RGBA or NV12 frames (handshake flag) over loopback TCP and
-// pipes them into ffmpeg. AV1 VAAPI is the only encoder exposed; quality is
-// CQP via -global_quality.
+// Receives framed NV12 frames over loopback TCP and pipes them into ffmpeg.
+// AV1 VAAPI is the only encoder exposed; quality is CQP via -global_quality.
 
 #include "../../shared/protocol.hpp"
 
@@ -304,18 +303,6 @@ bool sendFinalStatus(int fd, bool ok, uint64_t frames, int ffmpegExit,
     std::memcpy(status.path, path.data(), status.pathLength);
     status.path[status.pathLength] = '\0';
     return writeAll(fd, &status, sizeof(status));
-}
-
-void flipVertical(uint8_t* data, uint32_t width, uint32_t height) {
-    const size_t rowBytes = static_cast<size_t>(width) * 4u;
-    std::vector<uint8_t> row(rowBytes);
-    for (uint32_t y = 0; y < height / 2; ++y) {
-        uint8_t* top = data + static_cast<size_t>(y) * rowBytes;
-        uint8_t* bottom = data + static_cast<size_t>(height - 1 - y) * rowBytes;
-        std::memcpy(row.data(), top, rowBytes);
-        std::memcpy(top, bottom, rowBytes);
-        std::memcpy(bottom, row.data(), rowBytes);
-    }
 }
 
 std::string jsonEscape(const std::string& value) {
@@ -745,7 +732,7 @@ bool startEncoder(const Options& opt, const Handshake& handshake,
     }
 
     // Best-effort: the default 64 KiB pipe costs hundreds of reader/writer
-    // wakeups per 4K RGBA frame (~33 MB). The kernel clamps the request to
+    // wakeups per 4K NV12 frame (~12 MB). The kernel clamps the request to
     // /proc/sys/fs/pipe-max-size and may round it up; EPERM/ENOSPC just leaves
     // the previous size in place, so never fail the session over this.
     const int requestedPipeSize = 1024 * 1024;
@@ -782,10 +769,7 @@ bool startEncoder(const Options& opt, const Handshake& handshake,
         const std::string dimensions = std::to_string(handshake.width) + "x" +
                                        std::to_string(handshake.height);
         const std::string gop = std::to_string(handshake.gop);
-        const bool nv12 = usesNv12(handshake);
-        const std::string filter = (handshake.flags & FrameFlags::FlipVertical)
-            ? "vflip,format=nv12,hwupload"
-            : "format=nv12,hwupload";
+        const std::string filter = "hwupload";
 
         std::vector<std::string> args = {
             opt.ffmpeg,
@@ -793,7 +777,7 @@ bool startEncoder(const Options& opt, const Handshake& handshake,
             "-loglevel", "warning",
             "-vaapi_device", opt.device,
             "-f", "rawvideo",
-            "-pixel_format", nv12 ? "nv12" : "rgba",
+            "-pixel_format", "nv12",
             "-video_size", dimensions,
             "-framerate", std::to_string(handshake.fps),
             "-i", "pipe:0",
@@ -1180,9 +1164,7 @@ int run(const Options& opt) {
         handshake.tileColumns > 4 || handshake.tileRows > 4 ||
         (handshake.tileColumns == 0) != (handshake.tileRows == 0) ||
         handshake.tileGroups == 0 || handshake.tileGroups > 16 ||
-        (handshake.flags & ~(FrameFlags::FlipVertical | FrameFlags::Nv12)) != 0 ||
-        ((handshake.flags & FrameFlags::FlipVertical) != 0 &&
-         (handshake.flags & FrameFlags::Nv12) != 0) ||
+        handshake.flags != FrameFlags::Nv12 ||
         (handshake.audioSampleRate == 0
              ? handshake.audioChannels != 0
              : handshake.audioSampleRate < 8000 || handshake.audioSampleRate > 192000 ||
@@ -1304,7 +1286,7 @@ int run(const Options& opt) {
     const std::string tiles = usesTiles(handshake)
         ? std::to_string(handshake.tileColumns) + "x" + std::to_string(handshake.tileRows)
         : "auto";
-    const std::string pixelFormat = usesNv12(handshake) ? "nv12" : "rgba";
+    const std::string pixelFormat = "nv12";
     logLine("info", "streaming " + std::to_string(handshake.width) + "x" +
                         std::to_string(handshake.height) + "@" + std::to_string(handshake.fps) +
                         " as " + pixelFormat + " av1_vaapi (CQP " + std::to_string(handshake.quality) +
@@ -1462,9 +1444,6 @@ int run(const Options& opt) {
         if (!readExact(session.client, frame.data(), expected)) {
             failStream("truncated frame payload");
             break;
-        }
-        if (handshake.flags & FrameFlags::FlipVertical) {
-            flipVertical(frame.data(), handshake.width, handshake.height);
         }
         if (!writeAll(session.encoder.videoWrite, frame.data(), frame.size())) {
             failEncoder("ffmpeg closed its video input early");
