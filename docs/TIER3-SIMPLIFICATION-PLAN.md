@@ -1,11 +1,16 @@
 # Tier 3 Simplification Plan — NV12/PBO-only capture, bundled-helper-only
 
 **Status:** Step 1 implemented and verified 2026-12-15 (full playtest
-matrix: 28/28 PASS); Steps 2–3 not yet implemented.
+matrix: 28/28 PASS); Steps 2–4 not yet implemented.
 **Scope:** Remove the RGBA fallback, the synchronous-readback fallback, and the
-installer-managed helper backup. Everything else — including the Tier 1
-refactors and Tier 2 protocol-v11 cleanup discussed earlier — is explicitly
-out of scope for this work (see "Out of scope" at the end).
+installer-managed helper backup; then bump the wire protocol to v11 and strip
+the now-constant/redundant handshake fields (full Tier 2 field set, new
+Step 3). The Tier 1 behavior-preserving refactors remain out of scope
+(see "Out of scope" at the end). Decision 3 below was reconsidered on
+2026-12-15: after Step 1, "flags must be exactly Nv12" was already a semantic
+protocol change carried on v10, and once Step 2 makes the bundled helper the
+only runtime helper, a version bump has no installed-base skew cost — so the
+v11 strip was pulled forward instead of deferred.
 
 This document is written so that someone picking up the work cold can execute
 it without prior conversation context. Line numbers refer to the codebase at
@@ -44,10 +49,21 @@ ship as one `.geode`.
    `mod/src/sandbox_path.cpp`) and `outputDirectory` (first-run output folder).
    Output location and path-conversion behavior for existing installs are
    unchanged.
-3. **Protocol stays v10 layout; the helper requires `flags == Nv12`.**
-   RGBA handshakes (flags `None`), `FlipVertical`, and unknown flag bits are
-   rejected. The `flags` field and `FrameFlags` enum stay on the wire for now;
-   stripping them is Tier 2 work, deferred on purpose.
+3. **Bump the protocol to v11 and strip the constant/redundant fields —
+   after Step 2, as Step 3 below.** Step 1 temporarily kept the v10 layout
+   with the helper requiring `flags == Nv12`. Step 3 removes, in one bump:
+   `Handshake.flags` (+ `FrameFlags` enum, `usesNv12()`), `Handshake.codec`
+   (+ `Codec` enum, `codecName()`), `Handshake.tileGroups`, the output path
+   sent after the handshake (argv `--output` is authoritative), the
+   `sampleRate`/`channels` fields of `AudioHandshake` (already carried by the
+   video handshake), and `FrameHeader.type` (+ `MessageType` enum).
+   New sizes: `Handshake` 72→60 bytes, `AudioHandshake` 24→16,
+   `FrameHeader` 12→8. `Ack`, `FinalStatus`, `AudioHeader`, and
+   `FinishRequest` are unchanged. All in-repo clients (mod, helper, the two
+   Python harnesses, the async-IPC test stub) change together; per
+   `docs/PROTOCOL.md` the bump rule is already satisfied. Sequencing matters:
+   Step 3 lands **after** Step 2 so no stale installer-managed helper copy
+   can be presented with a v11 handshake during the transition.
 4. **Test scripts stage their own helper copy.** Scripts that launch the
    helper inside the Bottles sandbox (`run-helper-tests.sh` flatpak mode,
    `helper-throughput.py --flatpak`) copy `helper/bin/vaapi-recorder-helper`
@@ -88,7 +104,7 @@ ship as one `.geode`.
 - [x] `pollPbo()` / `copyPbo()` / `acquirePbo()`: drop `m_pboActive` guards;
       in `copyPbo()` keep only the two-sub-data NV12 copy.
 - [x] `frameBytes()`: call `protocol::frameBytes(m_width, m_height, true)`
-      (the bool overload stays until Tier 2 removes it).
+      (the bool overload is removed in Step 3).
 - [x] `Recorder::start()` (~1855-1878):
   - Delete the PBO-failure warning and the NV12-downgrade block
     (the `if (useNv12 && !nv12Active())` downgrade to RGBA).
@@ -227,9 +243,110 @@ reviewable. The goal: exactly one helper source,
       a stale `helperPath` seed is ignored.
 - [ ] Playtest matrix passes minus `bad-helper-path`.
 - [ ] Grep gate: `helperFallback|helperPath|helper-path` returns nothing
-      outside `docs/archive/` and `scripts/` test staging (Step 3).
+      outside `docs/archive/` and `scripts/` test staging (Step 4).
 
-## Step 3 — Installer and scripts cleanup
+## Step 3 — Protocol v11: strip constant/redundant wire fields
+
+Depends on Step 2 (bundled-helper-only) so version skew against a stale
+installer copy is impossible. One breaking bump, `kVersion` 10→11 in
+`shared/protocol.hpp` and `VERSION = 11` in both Python harnesses. The
+commit rule, `FINAL` counts, generations, and all other semantics are
+unchanged. `Ack.pathLength`/`FinalStatus.pathLength` stay — only the
+handshake-time output path (item 3 below) is removed. Argv-side plumbing
+for codec/tile-groups (helper `--codec`, `--tile-groups`, `LaunchInfo`
+fields) is **not** touched here; deleting that dead argv duplication is
+Tier 1 work, still deferred.
+
+1. **`flags` field (format is no longer negotiable)**
+   - [ ] `shared/protocol.hpp`: delete the `FrameFlags` enum,
+         `Handshake::flags`, `usesNv12()`, and the `frameBytes(w, h, bool)`
+         overload. Keep a two-argument `frameBytes(width, height)` returning
+         NV12 size (`w*h*3/2`); `frameBytes(const Handshake&)` calls it.
+   - [ ] `mod/src/recorder.cpp`: `RenderTexture::frameBytes()` drops the
+         `true` argument. `mod/src/main.cpp`: delete the unconditional
+         `settings.flags = …Nv12` assignment. `mod/src/ipc.hpp`: delete
+         `StreamSettings::flags`. `mod/src/ipc.cpp`: delete the
+         `handshake.flags` copy.
+   - [ ] `helper/src/main.cpp`: delete the `handshake.flags != Nv12`
+         validation clause; any other `usesNv12(handshake)` use becomes
+         unconditional NV12.
+   - [ ] Python: delete `FLAG_NV12`/`FLAG_FLIP_VERTICAL`, remove the flags
+         value from both handshake packs.
+2. **`codec` field (always AV1)**
+   - [ ] `shared/protocol.hpp`: delete the `Codec` enum, `Handshake::codec`,
+         and `codecName()`.
+   - [ ] `helper/src/main.cpp`: delete the handshake codec validation
+         clause; `startEncoder` passes the literal `"av1_vaapi"` for `-c:v`
+         instead of `codecName(handshake.codec)`.
+   - [ ] `mod/src/ipc.cpp`: delete the `handshake.codec` copy. (`StreamSettings`
+         /`LaunchInfo` codec fields stay for argv — Tier 1.)
+3. **`tileGroups` wire field (always 1; argv already carries it)**
+   - [ ] `shared/protocol.hpp`: delete `Handshake::tileGroups`.
+   - [ ] `helper/src/main.cpp`: delete the handshake validation clause;
+         `startEncoder` emits `-tile_groups` from `opt.tileGroups` (argv)
+         instead of `handshake.tileGroups`.
+   - [ ] `mod/src/ipc.cpp`: delete the `handshake.tileGroups` copy.
+4. **Output path after the handshake (argv `--output` already wins)**
+   - [ ] `mod/src/ipc.cpp` (`connect`): delete the `pathLength` + path sends.
+   - [ ] `helper/src/main.cpp` (`run`): delete the path-length/client-path
+         read and the differs-from-argv warning; `plannedOutput` already
+         comes from `opt.output`.
+   - [ ] Python: delete the post-handshake path sends
+         (`helper-selftest.py` ~226, `helper-throughput.py` ~256).
+   - [ ] `tests/async-ipc/main.cpp`: delete the path-length read block in
+         `videoServer` (~174-185) and the `requestedPath` result field +
+         its `CHECK(... == settings.output)` (~427).
+5. **`AudioHandshake` rate/channels (duplicated from video handshake)**
+   - [ ] `shared/protocol.hpp`: struct becomes `magic, version, token`
+         (16 bytes).
+   - [ ] `mod/src/ipc.hpp/.cpp`: `AsyncAudioIpc::connect` drops the
+         `sampleRate`/`channels` parameters and their handshake copies;
+         `mod/src/recorder.cpp` lifecycle call site drops the arguments.
+   - [ ] `helper/src/main.cpp` (`audioReader`): validation is magic/version/
+         token only — `sampleBytes` already derives from the video handshake.
+   - [ ] Python: `AUDIO_HANDSHAKE_FMT = "<IIQ"`; pack drops rate/channels.
+   - [ ] `tests/async-ipc/main.cpp`: delete the `sampleRate`/`channels`
+         captures from the audio handshake and their `CHECK`s (~305-306,
+         ~476-477).
+6. **`FrameHeader::type` (only `Video = 0` ever existed)**
+   - [ ] `shared/protocol.hpp`: delete `MessageType`; header is
+         `{size, index}` (8 bytes).
+   - [ ] `mod/src/ipc.cpp`: `sendPayload` drops its `type` parameter;
+         delete `.type` initializers in `sendFrame`, `discardAttempt`,
+         `abort`, `finish`.
+   - [ ] `helper/src/main.cpp` video loop: remove the `videoType` variable
+         and every `header.type` comparison. Preserve the exact branch
+         order/conditions on `index`+`size`: reset (size 4), abort
+         (zero-size), final (`size == sizeof(FinishRequest)`), zero-size
+         final rejection, then `size == 0` unexpected-control rejection.
+   - [ ] Python: `FRAME_FMT = "<II"`, delete the `VIDEO` constant, update
+         all packs and the size assert (`helper-selftest.py` ~220:
+         `calcsize == 8`).
+   - [ ] Adjust the three `static_assert`s in `protocol.hpp`
+         (60 / 16 / 8) and the field-table in `docs/PROTOCOL.md`.
+7. **Docs**
+   - [ ] `docs/PROTOCOL.md`: v11 entry in the versioning section (commit
+         rule unchanged), new layout tables/sizes, validation list loses
+         the codec/flags/tile-groups clauses, connection flow loses the
+         handshake-path step.
+   - [ ] Grep `protocol v10|kVersion = 10|VERSION = 10` across
+         `README.md`, `docs/ARCHITECTURE.md`, `docs/DESIGN.md`,
+         `docs/TESTING.md`, `docs/PLAYTEST.md` and update version mentions
+         to v11. Update this plan's Step 1 protocol subsection note
+         ("comments only, layout unchanged") to point here.
+
+### Step 3 verification
+
+- [ ] `./container/build-all.sh`.
+- [ ] `./scripts/run-helper-tests.sh` host + `USE_FLATPAK=1`; the async-IPC
+      test (`scripts/run-async-ipc-test.sh`); `helper-selftest.py` run to
+      completion.
+- [ ] Full playtest matrix.
+- [ ] Grep gates: `FrameFlags|usesNv12|codecName|MessageType|FLAG_NV12`
+      returns nothing outside `docs/archive/`; `handshake\.(codec|flags|tileGroups)`
+      returns nothing in `mod/src helper/src`.
+
+## Step 4 — Installer and scripts cleanup
 
 - [ ] `scripts/install.sh`: stop copying the helper into the bottle — remove
       the `HELPER_BUILD` existence check for the copy (~5-14) and the
@@ -265,7 +382,7 @@ reviewable. The goal: exactly one helper source,
       `docs/ARCHITECTURE.md` "Why this split" (~36) helper-resolution text;
       `docs/PLAYTEST.md` if it references the bottle helper.
 
-### Step 3 verification
+### Step 4 verification
 
 - [ ] Clean bottle state (no `drive_c/geode-recorder/`), then
       `./scripts/install.sh` + `./container/preflight.sh`.
@@ -290,10 +407,20 @@ reviewable. The goal: exactly one helper source,
   `helper-path` values (Geode ignores orphaned settings harmlessly).
 - **Throughput comparability:** python harnesses become NV12-only; do not
   compare future numbers against historical RGBA baselines.
+- **Step 3 (v11) skew window:** Step 3 must land after Step 2. If it were
+  done earlier, a v11 mod could meet a stale v10 installer-managed helper
+  copy in the bottle and be rejected until `install.sh` is rerun. After
+  Step 2 the pair ships in one `.geode`, so skew is impossible in normal
+  installs. During development, always update `shared/protocol.hpp`,
+  `docs/PROTOCOL.md`, and both Python clients in the same commit — the
+  Python `HANDSHAKE_FMT` (`"<IIQ" + "I"*11` = 60 bytes) is an independent
+  reimplementation and will silently desync if missed.
 - Each step is a separate, revertable change. Steps must land in order
-  (1 → 2 → 3) only for reviewability; Step 2 does not depend on Step 1.
+  (1 → 2 → 3 → 4); Step 2 does not depend on Step 1, but Step 3 depends on
+  Step 2, and Step 4's script staging edits touch the same Python files as
+  Step 3, so do not reorder 3 and 4.
 
-## Out of scope (deferred Tier 1 / Tier 2 — do not do here)
+## Out of scope (deferred Tier 1 — do not do here)
 
 - **Tier 1 (behavior-preserving refactors):** merging
   `AsyncIpc`/`AsyncAudioIpc` duplicated connect/send logic; extracting shared
@@ -302,12 +429,11 @@ reviewable. The goal: exactly one helper source,
   phases with one exit path; dead-code items (`audioDiscardRequested`,
   `RecordingStateChangedEvent`, legacy `auto-stop-mode` fallback,
   `Message::duplicate`, helper outcome-branch duplication).
-- **Tier 2 (protocol v11):** removing the `flags` field (and the
-  `FlipVertical` enum value), `codec`, `tileGroups`, the handshake output
-  path, `AudioHandshake` rate/channels, and `FrameHeader::type`; single-sourcing
-  handshake validation. When Tier 2 happens, `shared/protocol.hpp`,
-  `docs/PROTOCOL.md`, and `scripts/helper-selftest.py` must change together
-  and `kVersion` bumps.
+- **Tier 2 remainder:** the v11 wire-field strip itself is now Step 3, not
+  deferred. What stays deferred from the original Tier 2 list is
+  single-sourcing handshake validation (helper argv ranges vs handshake
+  ranges) — that collapses naturally if/when the Tier 1 dead-argv-parameter
+  removal happens, since fewer values arrive twice.
 - Load-bearing complexity that stays in all tiers: two sockets / two helper
   threads (audio-first under ffmpeg backpressure), two ffmpeg processes with
   RAM buffering, FIFO duplicate markers (Step 1.2 revert lesson), generation
