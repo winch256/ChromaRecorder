@@ -144,7 +144,6 @@ struct VideoServerResult {
     uint32_t width = 0;
     uint32_t height = 0;
     uint64_t token = 0;
-    std::string requestedPath;
     int payloadFrames = 0;
     int resets = 0;
     bool aborted = false;
@@ -170,19 +169,6 @@ void videoServer(int fd, std::string const& output, VideoServerResult& out) {
     out.width = handshake.width;
     out.height = handshake.height;
     out.token = handshake.token;
-
-    uint32_t pathLength = 0;
-    if (!readExact(fd, &pathLength, sizeof(pathLength)) || pathLength > 4096) {
-        out.error = "read output path length";
-        ::close(fd);
-        return;
-    }
-    out.requestedPath.assign(pathLength, '\0');
-    if (pathLength > 0 && !readExact(fd, out.requestedPath.data(), pathLength)) {
-        out.error = "read output path";
-        ::close(fd);
-        return;
-    }
 
     proto::Ack ack{};
     setAckPath(ack, output + ".ack");
@@ -278,8 +264,6 @@ void videoServer(int fd, std::string const& output, VideoServerResult& out) {
 
 struct AudioServerResult {
     bool handshakeOk = false;
-    uint32_t sampleRate = 0;
-    uint32_t channels = 0;
     uint64_t pcmSamples = 0;
     int resets = 0;
     int finals = 0;
@@ -302,8 +286,6 @@ void audioServer(int fd, AudioServerResult& out) {
     }
     out.handshakeOk = handshake.magic == proto::kMagic &&
                       handshake.version == proto::kVersion;
-    out.sampleRate = handshake.sampleRate;
-    out.channels = handshake.channels;
 
     proto::Ack ack{};
     ack.accepted = proto::kAckAccepted;
@@ -371,7 +353,7 @@ void testVideoIpc(arc::Runtime& runtime) {
     settings.width = 640;
     settings.height = 360;
     settings.fps = 60;
-    settings.codec = static_cast<uint32_t>(proto::Codec::AV1);
+    settings.codec = 2; // AV1; argv-only in v11 (not a wire field)
     settings.quality = 23;
     settings.token = 0x1122334455667788ull;
     settings.port = server.port();
@@ -424,7 +406,6 @@ void testVideoIpc(arc::Runtime& runtime) {
     CHECK(serverResult.width == settings.width);
     CHECK(serverResult.height == settings.height);
     CHECK(serverResult.token == settings.token);
-    CHECK(serverResult.requestedPath == settings.output);
     CHECK(serverResult.payloadFrames == 8);
     CHECK(serverResult.resets == 1);
     CHECK(!serverResult.aborted);
@@ -447,7 +428,7 @@ void testAudioIpc(arc::Runtime& runtime) {
     auto block = [&](arc::Future<arc::Result<>> future) {
         return runtime.blockOn(std::move(future));
     };
-    CHECK(block(audio.connect(server.port(), 0x8877665544332211ull, 48'000, 2, nullptr)));
+    CHECK(block(audio.connect(server.port(), 0x8877665544332211ull, nullptr)));
     CHECK(audio.connected());
 
     std::vector<float> pcm(4800 * 2, 0.25f);
@@ -473,8 +454,6 @@ void testAudioIpc(arc::Runtime& runtime) {
 
     CHECK(serverResult.error.empty());
     CHECK(serverResult.handshakeOk);
-    CHECK(serverResult.sampleRate == 48'000);
-    CHECK(serverResult.channels == 2);
     CHECK(serverResult.pcmSamples == pcm.size() * 5);
     CHECK(serverResult.resets == 1);
     CHECK(serverResult.finals == 1);

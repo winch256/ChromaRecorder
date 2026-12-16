@@ -1,8 +1,10 @@
 # Tier 3 Simplification Plan — NV12/PBO-only capture, bundled-helper-only
 
-**Status:** Steps 1–2 implemented and verified 2026-12-15 (Step 1 full
+**Status:** Steps 1–3 implemented and verified 2026-12-15 (Step 1 full
 playtest matrix: 28/28 PASS; Step 2 full playtest matrix: 27/27 PASS minus
-the deleted `bad-helper-path` case); Steps 3–4 not yet implemented.
+the deleted `bad-helper-path` case; Step 3 full playtest matrix: 27/27 PASS,
+helper tests host + Flatpak: 19/19 each, async-IPC test: ok); Step 4 not yet
+implemented.
 **Scope:** Remove the RGBA fallback, the synchronous-readback fallback, and the
 installer-managed helper backup; then bump the wire protocol to v11 and strip
 the now-constant/redundant handshake fields (full Tier 2 field set, new
@@ -140,6 +142,10 @@ ship as one `.geode`.
 
 ### Protocol (`shared/protocol.hpp`) — comments only, layout unchanged
 
+> Superseded by Step 3 below (protocol v11): the layout is no longer
+> unchanged — `flags`, `codec`, `tileGroups`, the handshake output path, the
+> audio handshake's rate/channels, and `FrameHeader::type` are removed there.
+
 - [x] Update comments: `Nv12` is required by the helper; `FlipVertical` is
       reserved and rejected in practice (any value other than exactly
       `Nv12` fails validation); the mod never sends RGBA.
@@ -266,78 +272,78 @@ fields) is **not** touched here; deleting that dead argv duplication is
 Tier 1 work, still deferred.
 
 1. **`flags` field (format is no longer negotiable)**
-   - [ ] `shared/protocol.hpp`: delete the `FrameFlags` enum,
+   - [x] `shared/protocol.hpp`: delete the `FrameFlags` enum,
          `Handshake::flags`, `usesNv12()`, and the `frameBytes(w, h, bool)`
          overload. Keep a two-argument `frameBytes(width, height)` returning
          NV12 size (`w*h*3/2`); `frameBytes(const Handshake&)` calls it.
-   - [ ] `mod/src/recorder.cpp`: `RenderTexture::frameBytes()` drops the
+   - [x] `mod/src/recorder.cpp`: `RenderTexture::frameBytes()` drops the
          `true` argument. `mod/src/main.cpp`: delete the unconditional
          `settings.flags = …Nv12` assignment. `mod/src/ipc.hpp`: delete
          `StreamSettings::flags`. `mod/src/ipc.cpp`: delete the
          `handshake.flags` copy.
-   - [ ] `helper/src/main.cpp`: delete the `handshake.flags != Nv12`
+   - [x] `helper/src/main.cpp`: delete the `handshake.flags != Nv12`
          validation clause; any other `usesNv12(handshake)` use becomes
          unconditional NV12.
-   - [ ] Python: delete `FLAG_NV12`/`FLAG_FLIP_VERTICAL`, remove the flags
+   - [x] Python: delete `FLAG_NV12`/`FLAG_FLIP_VERTICAL`, remove the flags
          value from both handshake packs.
 2. **`codec` field (always AV1)**
-   - [ ] `shared/protocol.hpp`: delete the `Codec` enum, `Handshake::codec`,
+   - [x] `shared/protocol.hpp`: delete the `Codec` enum, `Handshake::codec`,
          and `codecName()`.
-   - [ ] `helper/src/main.cpp`: delete the handshake codec validation
+   - [x] `helper/src/main.cpp`: delete the handshake codec validation
          clause; `startEncoder` passes the literal `"av1_vaapi"` for `-c:v`
          instead of `codecName(handshake.codec)`.
-   - [ ] `mod/src/ipc.cpp`: delete the `handshake.codec` copy. (`StreamSettings`
+   - [x] `mod/src/ipc.cpp`: delete the `handshake.codec` copy. (`StreamSettings`
          /`LaunchInfo` codec fields stay for argv — Tier 1.)
 3. **`tileGroups` wire field (always 1; argv already carries it)**
-   - [ ] `shared/protocol.hpp`: delete `Handshake::tileGroups`.
-   - [ ] `helper/src/main.cpp`: delete the handshake validation clause;
+   - [x] `shared/protocol.hpp`: delete `Handshake::tileGroups`.
+   - [x] `helper/src/main.cpp`: delete the handshake validation clause;
          `startEncoder` emits `-tile_groups` from `opt.tileGroups` (argv)
          instead of `handshake.tileGroups`.
-   - [ ] `mod/src/ipc.cpp`: delete the `handshake.tileGroups` copy.
+   - [x] `mod/src/ipc.cpp`: delete the `handshake.tileGroups` copy.
 4. **Output path after the handshake (argv `--output` already wins)**
-   - [ ] `mod/src/ipc.cpp` (`connect`): delete the `pathLength` + path sends.
-   - [ ] `helper/src/main.cpp` (`run`): delete the path-length/client-path
+   - [x] `mod/src/ipc.cpp` (`connect`): delete the `pathLength` + path sends.
+   - [x] `helper/src/main.cpp` (`run`): delete the path-length/client-path
          read and the differs-from-argv warning; `plannedOutput` already
          comes from `opt.output`.
-   - [ ] Python: delete the post-handshake path sends
+   - [x] Python: delete the post-handshake path sends
          (`helper-selftest.py` ~226, `helper-throughput.py` ~256).
-   - [ ] `tests/async-ipc/main.cpp`: delete the path-length read block in
+   - [x] `tests/async-ipc/main.cpp`: delete the path-length read block in
          `videoServer` (~174-185) and the `requestedPath` result field +
          its `CHECK(... == settings.output)` (~427).
 5. **`AudioHandshake` rate/channels (duplicated from video handshake)**
-   - [ ] `shared/protocol.hpp`: struct becomes `magic, version, token`
+   - [x] `shared/protocol.hpp`: struct becomes `magic, version, token`
          (16 bytes).
-   - [ ] `mod/src/ipc.hpp/.cpp`: `AsyncAudioIpc::connect` drops the
+   - [x] `mod/src/ipc.hpp/.cpp`: `AsyncAudioIpc::connect` drops the
          `sampleRate`/`channels` parameters and their handshake copies;
          `mod/src/recorder.cpp` lifecycle call site drops the arguments.
-   - [ ] `helper/src/main.cpp` (`audioReader`): validation is magic/version/
+   - [x] `helper/src/main.cpp` (`audioReader`): validation is magic/version/
          token only — `sampleBytes` already derives from the video handshake.
-   - [ ] Python: `AUDIO_HANDSHAKE_FMT = "<IIQ"`; pack drops rate/channels.
-   - [ ] `tests/async-ipc/main.cpp`: delete the `sampleRate`/`channels`
+   - [x] Python: `AUDIO_HANDSHAKE_FMT = "<IIQ"`; pack drops rate/channels.
+   - [x] `tests/async-ipc/main.cpp`: delete the `sampleRate`/`channels`
          captures from the audio handshake and their `CHECK`s (~305-306,
          ~476-477).
 6. **`FrameHeader::type` (only `Video = 0` ever existed)**
-   - [ ] `shared/protocol.hpp`: delete `MessageType`; header is
+   - [x] `shared/protocol.hpp`: delete `MessageType`; header is
          `{size, index}` (8 bytes).
-   - [ ] `mod/src/ipc.cpp`: `sendPayload` drops its `type` parameter;
+   - [x] `mod/src/ipc.cpp`: `sendPayload` drops its `type` parameter;
          delete `.type` initializers in `sendFrame`, `discardAttempt`,
          `abort`, `finish`.
-   - [ ] `helper/src/main.cpp` video loop: remove the `videoType` variable
+   - [x] `helper/src/main.cpp` video loop: remove the `videoType` variable
          and every `header.type` comparison. Preserve the exact branch
          order/conditions on `index`+`size`: reset (size 4), abort
          (zero-size), final (`size == sizeof(FinishRequest)`), zero-size
          final rejection, then `size == 0` unexpected-control rejection.
-   - [ ] Python: `FRAME_FMT = "<II"`, delete the `VIDEO` constant, update
+   - [x] Python: `FRAME_FMT = "<II"`, delete the `VIDEO` constant, update
          all packs and the size assert (`helper-selftest.py` ~220:
          `calcsize == 8`).
-   - [ ] Adjust the three `static_assert`s in `protocol.hpp`
+   - [x] Adjust the three `static_assert`s in `protocol.hpp`
          (60 / 16 / 8) and the field-table in `docs/PROTOCOL.md`.
 7. **Docs**
-   - [ ] `docs/PROTOCOL.md`: v11 entry in the versioning section (commit
+   - [x] `docs/PROTOCOL.md`: v11 entry in the versioning section (commit
          rule unchanged), new layout tables/sizes, validation list loses
          the codec/flags/tile-groups clauses, connection flow loses the
          handshake-path step.
-   - [ ] Grep `protocol v10|kVersion = 10|VERSION = 10` across
+   - [x] Grep `protocol v10|kVersion = 10|VERSION = 10` across
          `README.md`, `docs/ARCHITECTURE.md`, `docs/DESIGN.md`,
          `docs/TESTING.md`, `docs/PLAYTEST.md` and update version mentions
          to v11. Update this plan's Step 1 protocol subsection note
@@ -345,14 +351,20 @@ Tier 1 work, still deferred.
 
 ### Step 3 verification
 
-- [ ] `./container/build-all.sh`.
-- [ ] `./scripts/run-helper-tests.sh` host + `USE_FLATPAK=1`; the async-IPC
+- [x] `./container/build-all.sh`.
+- [x] `./scripts/run-helper-tests.sh` host + `USE_FLATPAK=1`; the async-IPC
       test (`scripts/run-async-ipc-test.sh`); `helper-selftest.py` run to
       completion.
-- [ ] Full playtest matrix.
-- [ ] Grep gates: `FrameFlags|usesNv12|codecName|MessageType|FLAG_NV12`
+- [x] Full playtest matrix.
+- [x] Grep gates: `FrameFlags|usesNv12|codecName|MessageType|FLAG_NV12`
       returns nothing outside `docs/archive/`; `handshake\.(codec|flags|tileGroups)`
       returns nothing in `mod/src helper/src`.
+
+Verification notes (2026-12-15): host and Flatpak helper matrices pass 19/19
+each; the Flatpak run first needed `./scripts/install.sh` to refresh the
+stale v10 bottle helper copy (the pre-Step-4 script uses the installed copy,
+which rejected the v11 handshake until refreshed). Full playtest matrix:
+27/27 PASS.
 
 ## Step 4 — Installer and scripts cleanup
 

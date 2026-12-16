@@ -6,7 +6,7 @@
 namespace vaapi_recorder::protocol {
 
 constexpr uint32_t kMagic = 0x57415231;        // "WAR1"
-constexpr uint32_t kVersion = 10;              // v10: Nv12 pixel-format flag
+constexpr uint32_t kVersion = 11;              // v11: strip constant/redundant fields (see docs/PROTOCOL.md)
 constexpr uint8_t kAckAccepted = 1;
 constexpr uint8_t kAckRejected = 0;
 constexpr uint32_t kFinalFrameIndex = 0xFFFFFFFFu;
@@ -14,31 +14,10 @@ constexpr uint32_t kResetFrameIndex = 0xFFFFFFFEu; // discard attempt, keep sess
 constexpr uint32_t kAbortFrameIndex = 0xFFFFFFFDu; // discard everything, end session
 constexpr uint32_t kStatusMagic = 0x57415354;  // "WAST"
 
-// AV1 is the only encoder exposed by the mod. Keeping the numeric value from
-// earlier versions avoids changing meaning if an old log mentions codec 2.
-enum class Codec : uint32_t {
-    AV1 = 2,
-};
-
-enum FrameFlags : uint32_t {
-    None = 0,
-    // Reserved: rejected in practice. The helper requires the handshake
-    // flags to be exactly Nv12, so any other value (including FlipVertical
-    // alone or combined with Nv12, and any unknown bit) fails validation.
-    FlipVertical = 1u << 0,
-    // Required handshake flag: every video payload is NV12 (Y then UV,
-    // width*height*3/2 bytes). The helper rejects any flags value other
-    // than exactly Nv12; the mod never sends anything else.
-    Nv12 = 1u << 1,
-};
-
 // Video and audio use separate TCP streams so a slow ffmpeg pipe can never
 // starve PCM delivery. Zero-size video messages with the special indices below
-// remain the discard/final controls.
-enum class MessageType : uint32_t {
-    Video = 0,
-};
-
+// remain the discard/final controls. NV12 is the only pixel format on the wire
+// and AV1 (av1_vaapi) is the only encoder, so neither is negotiated here.
 enum class AudioMessageType : uint32_t {
     Pcm = 0,    // interleaved IEEE float32 little-endian PCM
     Reset = 1,  // discard buffered PCM and start a new attempt generation
@@ -54,26 +33,22 @@ struct Handshake {
     uint32_t width = 0;
     uint32_t height = 0;
     uint32_t fps = 0;
-    uint32_t codec = static_cast<uint32_t>(Codec::AV1);
     uint32_t quality = 20;        // -global_quality (CQP), 1-51
     uint32_t asyncDepth = 4;      // -async_depth, 1-64
     uint32_t bDepth = 1;          // -b_depth, 1-4
     uint32_t gop = 120;           // -g, derived from output FPS + keyframe seconds
     uint32_t tileColumns = 0;     // -tiles columns; 0 = auto
     uint32_t tileRows = 0;        // -tiles rows; 0 = auto
-    uint32_t tileGroups = 1;      // -tile_groups, used only when tiles are set
-    uint32_t flags = FrameFlags::None;
     uint32_t audioSampleRate = 0; // 0 disables audio; otherwise PCM sample rate
     uint32_t audioChannels = 0;   // 2 when audio is enabled
 };
-static_assert(sizeof(Handshake) == 72, "Handshake must be exactly 72 bytes");
+static_assert(sizeof(Handshake) == 60, "Handshake must be exactly 60 bytes");
 
 struct FrameHeader {
     uint32_t size = 0;
     uint32_t index = 0;
-    uint32_t type = static_cast<uint32_t>(MessageType::Video);
 };
-static_assert(sizeof(FrameHeader) == 12, "FrameHeader must be exactly 12 bytes");
+static_assert(sizeof(FrameHeader) == 8, "FrameHeader must be exactly 8 bytes");
 
 // v9: the FINAL video control carries the expected video frame count and the
 // expected audio sample count. The helper publishes only when both match what
@@ -85,15 +60,14 @@ struct FinishRequest {
 static_assert(sizeof(FinishRequest) == 12, "FinishRequest must be exactly 12 bytes");
 
 // Sent on the dedicated audio connection after the video handshake. The helper
-// validates it against the video stream's audio settings before accepting PCM.
+// validates its token against the video handshake before accepting PCM; the
+// sample rate and channel count already arrived in the video handshake.
 struct AudioHandshake {
     uint32_t magic = kMagic;
     uint32_t version = kVersion;
     uint64_t token = 0;
-    uint32_t sampleRate = 0;
-    uint32_t channels = 0;
 };
-static_assert(sizeof(AudioHandshake) == 24, "AudioHandshake must be exactly 24 bytes");
+static_assert(sizeof(AudioHandshake) == 16, "AudioHandshake must be exactly 16 bytes");
 
 // Audio samples are numbered from the start of the current attempt; the number
 // is the sample clock, so video never paces or edits PCM.
@@ -105,8 +79,8 @@ struct AudioHeader {
 };
 static_assert(sizeof(AudioHeader) == 20, "AudioHeader must be exactly 20 bytes");
 
-// Sent immediately after the output path. The helper may have renamed the
-// file (e.g. _2 suffix), so the mod needs the final path back.
+// Sent after the handshake (and after each discard). The helper may have
+// renamed the file (e.g. _2 suffix), so the mod needs the planned path back.
 struct Ack {
     uint8_t accepted = kAckRejected;
     uint8_t reserved[3] = {};
@@ -132,28 +106,20 @@ struct FinalStatus {
 static_assert(sizeof(FinalStatus) == 1304, "FinalStatus layout changed");
 #pragma pack(pop)
 
-inline const char* codecName(uint32_t codec) {
-    return codec == static_cast<uint32_t>(Codec::AV1) ? "av1_vaapi" : "";
-}
-
 inline bool usesTiles(const Handshake& handshake) {
     return handshake.tileColumns > 0 && handshake.tileRows > 0;
 }
 
-inline bool usesNv12(const Handshake& handshake) {
-    return (handshake.flags & FrameFlags::Nv12) != 0;
-}
-
-// The nv12=false form remains valid wire-format math, but the mod/helper
-// pair no longer produces it: NV12 is the only accepted pixel format.
-inline std::size_t frameBytes(uint32_t width, uint32_t height, bool nv12) {
+// NV12 (Y plane then interleaved UV plane) is the only pixel format on the
+// wire, so a frame is always width*height*3/2 bytes.
+inline std::size_t frameBytes(uint32_t width, uint32_t height) {
     const std::size_t pixels =
         static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
-    return nv12 ? (pixels * 3u) / 2u : pixels * 4u;
+    return (pixels * 3u) / 2u;
 }
 
 inline std::size_t frameBytes(const Handshake& handshake) {
-    return frameBytes(handshake.width, handshake.height, usesNv12(handshake));
+    return frameBytes(handshake.width, handshake.height);
 }
 
 } // namespace vaapi_recorder::protocol

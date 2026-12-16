@@ -19,7 +19,7 @@ struct StreamSettings {
     uint32_t width = 0;
     uint32_t height = 0;
     uint32_t fps = 60;
-    uint32_t codec = static_cast<uint32_t>(protocol::Codec::AV1);
+    uint32_t codec = 2; // AV1; argv-only in v11 (not a wire field)
     uint32_t quality = 20;
     uint32_t asyncDepth = 4;
     uint32_t bDepth = 1;
@@ -27,7 +27,6 @@ struct StreamSettings {
     uint32_t tileColumns = 0;
     uint32_t tileRows = 0;
     uint32_t tileGroups = 1;
-    uint32_t flags = 0;
     uint32_t audioSampleRate = 0;   // 0 disables the audio input
     uint32_t audioChannels = 0;
     uint16_t port = 27183;
@@ -67,8 +66,7 @@ public:
 private:
     arc::Future<arc::Result<>> sendAll(void const* data, size_t size);
     arc::Future<arc::Result<>> receiveExact(void* data, size_t size);
-    arc::Future<arc::Result<>> sendPayload(protocol::MessageType type, uint8_t const* data,
-                                           size_t size, uint32_t index);
+    arc::Future<arc::Result<>> sendPayload(uint8_t const* data, size_t size, uint32_t index);
     bool cancelled() const;
     arc::Result<> cancelError();
 
@@ -90,8 +88,7 @@ public:
     AsyncAudioIpc(AsyncAudioIpc&&) = default;
     AsyncAudioIpc& operator=(AsyncAudioIpc&&) = default;
 
-    arc::Future<arc::Result<>> connect(uint16_t port, uint64_t token, uint32_t sampleRate,
-                                       uint32_t channels,
+    arc::Future<arc::Result<>> connect(uint16_t port, uint64_t token,
                                        std::atomic<bool> const* canceled);
     arc::Future<arc::Result<>> sendPcm(uint8_t const* data, size_t size, uint32_t generation,
                                        uint64_t sampleIndex);

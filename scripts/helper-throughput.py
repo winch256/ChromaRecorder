@@ -33,18 +33,15 @@ import sys
 import time
 
 MAGIC = 0x57415231
-VERSION = 10
+VERSION = 11
 CODEC_AV1 = 2
-VIDEO = 0
 FINAL_FRAME_INDEX = 0xFFFFFFFF
 STATUS_MAGIC = 0x57415354
-FLAG_NV12 = 1 << 1
 
-# magic, version, token, width, height, fps, codec, quality, async depth,
-# b depth, gop, tile columns, tile rows, tile groups, flags, audio rate,
-# audio channels
-HANDSHAKE_FMT = "<IIQ" + "I" * 14
-FRAME_FMT = "<III"
+# magic, version, token, width, height, fps, quality, async depth, b depth,
+# gop, tile columns, tile rows, audio rate, audio channels
+HANDSHAKE_FMT = "<IIQ" + "I" * 11
+FRAME_FMT = "<II"
 FINISH_REQUEST_FMT = "<IQ"
 ACK_FMT = "<B3sI1024s"
 FINAL_FMT = "<IB3sIiI256sI1024s"
@@ -245,15 +242,12 @@ def main() -> int:
         handshake = struct.pack(
             HANDSHAKE_FMT,
             MAGIC, VERSION, args.token,
-            args.width, args.height, args.fps, CODEC_AV1,
+            args.width, args.height, args.fps,
             args.quality, args.async_depth, args.b_depth, args.gop,
-            tile_columns, tile_rows, args.tile_groups,
-            FLAG_NV12,  # flags (no flip)
+            tile_columns, tile_rows,
             0, 0,  # audio disabled so the harness measures video only
         )
         sock.sendall(handshake)
-        path_bytes = output.encode("utf-8")
-        sock.sendall(struct.pack("<I", len(path_bytes)) + path_bytes)
         accepted, _, path_length, ack_path = struct.unpack(
             ACK_FMT, recv_exact(sock, struct.calcsize(ACK_FMT))
         )
@@ -267,7 +261,7 @@ def main() -> int:
         last_report = send_start
         for index in range(args.frames):
             # Separate header/payload calls mirror IpcClient::sendFrame.
-            sock.sendall(struct.pack(FRAME_FMT, payload_size, index, VIDEO))
+            sock.sendall(struct.pack(FRAME_FMT, payload_size, index))
             sock.sendall(frame)
             now = time.monotonic()
             if now - last_report >= 2.0:
@@ -279,7 +273,7 @@ def main() -> int:
         send_seconds = time.monotonic() - send_start
 
         finish = struct.pack(FINISH_REQUEST_FMT, args.frames, 0)
-        sock.sendall(struct.pack(FRAME_FMT, len(finish), FINAL_FRAME_INDEX, VIDEO) + finish)
+        sock.sendall(struct.pack(FRAME_FMT, len(finish), FINAL_FRAME_INDEX) + finish)
         final = struct.unpack(FINAL_FMT, recv_exact(sock, struct.calcsize(FINAL_FMT)))
         magic, ok, _, frames, ffmpeg_exit, reason_length, reason, final_path_length, final_path_bytes = final
         if magic != STATUS_MAGIC:

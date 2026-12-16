@@ -19,7 +19,7 @@ struct LaunchInfo {
     uint32_t width = 0;
     uint32_t height = 0;
     uint32_t fps = 60;
-    uint32_t codec = static_cast<uint32_t>(protocol::Codec::AV1);
+    uint32_t codec = 2; // AV1; argv-only in v11 (not a wire field)
     uint32_t quality = 20;
     uint32_t asyncDepth = 4;
     uint32_t bDepth = 1;

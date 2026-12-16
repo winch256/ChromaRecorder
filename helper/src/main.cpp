@@ -63,7 +63,7 @@ struct Options {
     uint32_t width = 0;
     uint32_t height = 0;
     uint32_t fps = 60;
-    uint32_t codec = static_cast<uint32_t>(Codec::AV1);
+    uint32_t codec = 2; // AV1; argv-only in v11 (not a wire field)
     uint32_t quality = 20;       // -global_quality
     uint32_t asyncDepth = 4;     // -async_depth
     uint32_t bDepth = 1;         // -b_depth
@@ -219,14 +219,14 @@ bool parseArgs(int argc, char** argv, Options& out) {
                 "  gop:            1-10000 keyframe interval in frames\n"
                 "  tiles:          optional CxR, e.g. 2x2; 0x0 or omitted = auto\n"
                 "  watchdog:       quiet-period abort in seconds; 0 disables\n"
-                "  audio:          f32le rate/channels arrive in the v9 audio handshake\n");
+                "  audio:          f32le rate/channels arrive in the video handshake\n");
             std::exit(0);
         } else {
             logLine("warn", "unknown argument: " + key);
         }
     }
 
-    if (out.codec != static_cast<uint32_t>(Codec::AV1)) return false;
+    if (out.codec != 2) return false; // AV1 is the only encoder
     if (out.quality == 0 || out.quality > 51) return false;
     if (out.asyncDepth == 0 || out.asyncDepth > 64) return false;
     if (out.bDepth == 0 || out.bDepth > 4) return false;
@@ -355,7 +355,6 @@ bool waitForClient(int listener, int timeoutSeconds) {
 enum class AudioWaitResult { Ready, Timeout, Canceled, Error };
 
 AudioWaitResult waitForAudioClient(int listener, int videoClient, int timeoutSeconds) {
-    const uint32_t videoType = static_cast<uint32_t>(MessageType::Video);
     fd_set readfds;
     FD_ZERO(&readfds);
     FD_SET(listener, &readfds);
@@ -374,8 +373,7 @@ AudioWaitResult waitForAudioClient(int listener, int videoClient, int timeoutSec
         FrameHeader header{};
         const ssize_t got = ::recv(videoClient, &header, sizeof(header), MSG_PEEK);
         if (got <= 0) return AudioWaitResult::Canceled;
-        if (static_cast<size_t>(got) >= sizeof(header) &&
-            header.type == videoType && header.size == 0) {
+        if (static_cast<size_t>(got) >= sizeof(header) && header.size == 0) {
             return AudioWaitResult::Canceled;
         }
         // No video frames are expected before the PCM handshake. Treat any
@@ -528,10 +526,7 @@ void audioReader(int client, int videoClient, const Handshake& videoHandshake,
         return;
     }
     const bool valid = request.magic == kMagic && request.version == kVersion &&
-        request.token == videoHandshake.token &&
-        request.sampleRate == videoHandshake.audioSampleRate &&
-        request.channels == videoHandshake.audioChannels &&
-        request.channels > 0 && request.channels <= 8;
+        request.token == videoHandshake.token;
     if (!sendAck(client, valid ? kAckAccepted : kAckRejected, outputPath) || !valid) {
         logLine("error", "invalid audio handshake");
         audio.failed.store(true, std::memory_order_release);
@@ -782,7 +777,7 @@ bool startEncoder(const Options& opt, const Handshake& handshake,
             "-framerate", std::to_string(handshake.fps),
             "-i", "pipe:0",
             "-vf", filter,
-            "-c:v", codecName(handshake.codec),
+            "-c:v", "av1_vaapi",
             "-rc_mode", "CQP",
             "-global_quality", std::to_string(handshake.quality),
             "-g", gop,
@@ -794,7 +789,7 @@ bool startEncoder(const Options& opt, const Handshake& handshake,
             args.push_back(std::to_string(handshake.tileColumns) + "x" +
                            std::to_string(handshake.tileRows));
             args.push_back("-tile_groups");
-            args.push_back(std::to_string(handshake.tileGroups));
+            args.push_back(std::to_string(opt.tileGroups));
         }
         args.push_back("-an");
         args.push_back("-movflags");
@@ -1156,15 +1151,12 @@ int run(const Options& opt) {
         handshake.magic != kMagic || handshake.version != kVersion ||
         handshake.token != opt.token || handshake.width == 0 || handshake.height == 0 ||
         handshake.width % 2 != 0 || handshake.height % 2 != 0 || handshake.fps == 0 ||
-        handshake.codec != static_cast<uint32_t>(Codec::AV1) ||
         handshake.quality == 0 || handshake.quality > 51 ||
         handshake.asyncDepth == 0 || handshake.asyncDepth > 64 ||
         handshake.bDepth == 0 || handshake.bDepth > 4 ||
         handshake.gop == 0 || handshake.gop > 10000 ||
         handshake.tileColumns > 4 || handshake.tileRows > 4 ||
         (handshake.tileColumns == 0) != (handshake.tileRows == 0) ||
-        handshake.tileGroups == 0 || handshake.tileGroups > 16 ||
-        handshake.flags != FrameFlags::Nv12 ||
         (handshake.audioSampleRate == 0
              ? handshake.audioChannels != 0
              : handshake.audioSampleRate < 8000 || handshake.audioSampleRate > 192000 ||
@@ -1174,26 +1166,6 @@ int run(const Options& opt) {
         sendAck(session.client, kAckRejected, {});
         writeStatus(session.statusPath, false, 0, -1, "invalid handshake");
         return 1;
-    }
-
-    uint32_t pathLength = 0;
-    if (!readExact(session.client, &pathLength, sizeof(pathLength)) || pathLength == 0 || pathLength > 4096) {
-        if (canceledBeforeAck()) return 1;
-        logLine("error", "invalid output path length");
-        sendAck(session.client, kAckRejected, {});
-        writeStatus(session.statusPath, false, 0, -1, "invalid path");
-        return 1;
-    }
-    std::string clientPath(pathLength, '\0');
-    if (!readExact(session.client, clientPath.data(), pathLength)) {
-        if (canceledBeforeAck()) return 1;
-        logLine("error", "failed to read output path");
-        sendAck(session.client, kAckRejected, {});
-        writeStatus(session.statusPath, false, 0, -1, "invalid path");
-        return 1;
-    }
-    if (clientPath != opt.output) {
-        logLine("warn", "client output path differs from argv; using argv path");
     }
 
     session.audioEnabled = handshake.audioSampleRate != 0;
@@ -1278,7 +1250,6 @@ int run(const Options& opt) {
 
     session.startWatchdog();
 
-    const uint32_t videoType = static_cast<uint32_t>(MessageType::Video);
     const std::string audioInfo = session.audioEnabled
         ? std::to_string(handshake.audioSampleRate) + " Hz/" +
               std::to_string(handshake.audioChannels) + " ch f32le -> 32-bit FLAC"
@@ -1337,9 +1308,8 @@ int run(const Options& opt) {
         }
         session.touch();
 
-        const bool zeroControl = header.size == 0 && header.type == videoType;
-        if (header.type == videoType && header.index == kResetFrameIndex &&
-            header.size == sizeof(uint32_t)) {
+        const bool zeroControl = header.size == 0;
+        if (header.index == kResetFrameIndex && header.size == sizeof(uint32_t)) {
             uint32_t generation = 0;
             if (!readExact(session.client, &generation, sizeof(generation))) {
                 failStream("truncated discard generation");
@@ -1414,8 +1384,7 @@ int run(const Options& opt) {
             break;
         }
 
-        if (header.type == videoType && header.index == kFinalFrameIndex &&
-            header.size == sizeof(FinishRequest)) {
+        if (header.index == kFinalFrameIndex && header.size == sizeof(FinishRequest)) {
             if (!readExact(session.client, &finish, sizeof(finish))) {
                 failStream("truncated FINAL request");
                 break;
@@ -1429,7 +1398,7 @@ int run(const Options& opt) {
             failStream("FINAL missing v9 frame/sample counts");
             break;
         }
-        if (header.size == 0 || header.type != videoType) {
+        if (header.size == 0) {
             failStream("unexpected control message on the video stream");
             break;
         }

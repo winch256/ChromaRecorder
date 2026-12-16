@@ -104,15 +104,12 @@ arc::Future<arc::Result<>> AsyncIpc::connect(StreamSettings const& settings,
     handshake.width = settings.width;
     handshake.height = settings.height;
     handshake.fps = settings.fps;
-    handshake.codec = settings.codec;
     handshake.quality = settings.quality;
     handshake.asyncDepth = settings.asyncDepth;
     handshake.bDepth = settings.bDepth;
     handshake.gop = settings.gop;
     handshake.tileColumns = settings.tileColumns;
     handshake.tileRows = settings.tileRows;
-    handshake.tileGroups = settings.tileGroups;
-    handshake.flags = settings.flags;
     handshake.audioSampleRate = settings.audioSampleRate;
     handshake.audioChannels = settings.audioChannels;
 
@@ -120,18 +117,6 @@ arc::Future<arc::Result<>> AsyncIpc::connect(StreamSettings const& settings,
         if (cancelled()) co_return cancelError();
         close();
         co_return arc::Err(std::string("failed to send handshake"));
-    }
-
-    uint32_t pathLength = static_cast<uint32_t>(settings.output.size());
-    if (auto sent = co_await sendAll(&pathLength, sizeof(pathLength)); !sent) {
-        if (cancelled()) co_return cancelError();
-        close();
-        co_return arc::Err(std::string("failed to send output path"));
-    }
-    if (auto sent = co_await sendAll(settings.output.data(), pathLength); !sent) {
-        if (cancelled()) co_return cancelError();
-        close();
-        co_return arc::Err(std::string("failed to send output path"));
     }
 
     Ack ack;
@@ -184,8 +169,7 @@ arc::Future<arc::Result<>> AsyncIpc::receiveExact(void* data, size_t size) {
     co_return arc::Ok();
 }
 
-arc::Future<arc::Result<>> AsyncIpc::sendPayload(protocol::MessageType type,
-                                                 uint8_t const* data, size_t size,
+arc::Future<arc::Result<>> AsyncIpc::sendPayload(uint8_t const* data, size_t size,
                                                  uint32_t index) {
     if (!m_stream) co_return arc::Err(std::string("IPC socket is closed"));
     if (!data || size == 0) co_return arc::Err(std::string("empty IPC payload"));
@@ -193,7 +177,6 @@ arc::Future<arc::Result<>> AsyncIpc::sendPayload(protocol::MessageType type,
     FrameHeader header;
     header.size = static_cast<uint32_t>(size);
     header.index = index;
-    header.type = static_cast<uint32_t>(type);
 
     if (auto sent = co_await sendAll(&header, sizeof(header)); !sent) {
         if (cancelled()) co_return cancelError();
@@ -210,7 +193,7 @@ arc::Future<arc::Result<>> AsyncIpc::sendPayload(protocol::MessageType type,
 
 arc::Future<arc::Result<>> AsyncIpc::sendFrame(uint8_t const* data, size_t size,
                                                uint32_t index) {
-    co_return co_await sendPayload(protocol::MessageType::Video, data, size, index);
+    co_return co_await sendPayload(data, size, index);
 }
 
 arc::Future<arc::Result<>> AsyncIpc::discardAttempt(uint32_t generation) {
@@ -219,7 +202,6 @@ arc::Future<arc::Result<>> AsyncIpc::discardAttempt(uint32_t generation) {
     FrameHeader control{};
     control.size = sizeof(generation);
     control.index = kResetFrameIndex;
-    control.type = static_cast<uint32_t>(MessageType::Video);
 
     if (auto sent = co_await sendAll(&control, sizeof(control)); !sent) {
         if (cancelled()) co_return cancelError();
@@ -253,7 +235,6 @@ arc::Future<arc::Result<>> AsyncIpc::abort() {
 
     FrameHeader control{};
     control.index = kAbortFrameIndex;
-    control.type = static_cast<uint32_t>(MessageType::Video);
 
     if (auto sent = co_await sendAll(&control, sizeof(control)); !sent) {
         close();
@@ -273,7 +254,6 @@ arc::Future<arc::Result<>> AsyncIpc::finish(uint32_t frames, uint64_t audioSampl
     FrameHeader stop{};
     stop.size = sizeof(request);
     stop.index = kFinalFrameIndex;
-    stop.type = static_cast<uint32_t>(MessageType::Video);
 
     if (auto sent = co_await sendAll(&stop, sizeof(stop)); !sent) {
         if (cancelled()) co_return cancelError();
@@ -325,8 +305,7 @@ arc::Result<> AsyncAudioIpc::cancelError() {
 }
 
 arc::Future<arc::Result<>> AsyncAudioIpc::connect(uint16_t port, uint64_t token,
-                                                   uint32_t sampleRate, uint32_t channels,
-                                                   std::atomic<bool> const* canceled) {
+                                                  std::atomic<bool> const* canceled) {
     close();
     m_cancel = canceled;
 
@@ -372,8 +351,6 @@ arc::Future<arc::Result<>> AsyncAudioIpc::connect(uint16_t port, uint64_t token,
 
     AudioHandshake handshake;
     handshake.token = token;
-    handshake.sampleRate = sampleRate;
-    handshake.channels = channels;
     if (auto sent = co_await sendAll(&handshake, sizeof(handshake)); !sent) {
         if (cancelled()) co_return cancelError();
         close();

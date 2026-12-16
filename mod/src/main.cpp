@@ -241,7 +241,7 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
     settings.fps = overrides.fps
         ? std::clamp<uint32_t>(*overrides.fps, 1, 120)
         : fps;
-    settings.codec = static_cast<uint32_t>(protocol::Codec::AV1);
+    settings.codec = 2; // AV1; argv-only in v11 (not a wire field)
     auto quality = static_cast<uint32_t>(std::clamp<int64_t>(intSetting("global-quality"), 1, 51));
     settings.quality = overrides.quality
         ? std::clamp<uint32_t>(*overrides.quality, 1, 51)
@@ -278,10 +278,6 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
         : queueDepth;
     settings.audioEnabled = overrides.audioEnabled.value_or(boolSetting("record-audio"));
     settings.debugTiming = overrides.debugTiming.value_or(boolSetting("debug-timing"));
-    // Handshake pixel-format flag: NV12 payloads are width*height*3/2 bytes,
-    // and every frame-size derivation follows this flag. NV12 is the only
-    // format the helper accepts, so the flag is set unconditionally.
-    settings.flags = static_cast<uint32_t>(protocol::FrameFlags::Nv12);
     // Snapshot the per-frame auto-stop/visual settings with the session. The
     // game hooks then read these without touching Mod storage every frame.
     settings.endscreenSeconds = std::clamp(

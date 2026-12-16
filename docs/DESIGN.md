@@ -4,7 +4,7 @@ Concise design notes: goals, key decisions, status, and risks. For the wire prot
 
 ## Status
 
-**v0.10.0 / protocol v10 (4K60 Tier 1 + Tier 2 closed 2026-12-14; Step 2.5 quality gate passed at 60.37 dB, Step 2.6 closed with documented gate revision).** Helper commit semantics/watchdog, async session start, PBO async readback, Phase 1 portable paths/packaging, and Phase 2 capture-state ownership are complete. Audio-first capture, RAM buffering, discard/abort controls, AV1 VAAPI encoding, and auto-stop modes are in place. A deterministic in-game playtest harness covers the main matrix; manual visual/audio feel checks still matter.
+**v0.10.0 / protocol v11 (4K60 Tier 1 + Tier 2 closed 2026-12-14; Step 2.5 quality gate passed at 60.37 dB, Step 2.6 closed with documented gate revision).** Helper commit semantics/watchdog, async session start, PBO async readback, Phase 1 portable paths/packaging, and Phase 2 capture-state ownership are complete. Audio-first capture, RAM buffering, discard/abort controls, AV1 VAAPI encoding, and auto-stop modes are in place. A deterministic in-game playtest harness covers the main matrix; manual visual/audio feel checks still matter.
 
 ## Goal
 
@@ -25,7 +25,7 @@ Record Geometry Dash 2.2091 inside a Bottles/Wine prefix with a standalone Geode
 
 ## Protocol
 
-See `PROTOCOL.md` for the v10 wire layout, connection/session flow, commit rule,
+See `PROTOCOL.md` for the v11 wire layout, connection/session flow, commit rule,
 and validation rules. `scripts/helper-selftest.py` is the protocol
 regression harness.
 

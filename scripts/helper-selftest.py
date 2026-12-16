@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Protocol v10 self-test: synthetic NV12 video and float PCM on separate sockets."""
+"""Protocol v11 self-test: synthetic NV12 video and float PCM on separate sockets."""
 
 import argparse
 import array
@@ -11,25 +11,21 @@ import sys
 import time
 
 MAGIC = 0x57415231
-VERSION = 10
+VERSION = 11
 CODEC_AV1 = 2
 FINAL_FRAME_INDEX = 0xFFFFFFFF
 RESET_FRAME_INDEX = 0xFFFFFFFE
 ABORT_FRAME_INDEX = 0xFFFFFFFD
 STATUS_MAGIC = 0x57415354
-VIDEO = 0
 PCM = 0
 AUDIO_RESET = 1
 AUDIO_FINAL = 2
 AUDIO_ABORT = 3
-FLAG_FLIP_VERTICAL = 1 << 0
-FLAG_NV12 = 1 << 1
-# magic, version, token, width, height, fps, codec, quality, async depth,
-# b depth, gop, tile columns, tile rows, tile groups, flags, audio rate,
-# audio channels
-HANDSHAKE_FMT = "<IIQ" + "I" * 14
-AUDIO_HANDSHAKE_FMT = "<IIQII"  # magic, version, token, rate, channels
-FRAME_FMT = "<III"
+# magic, version, token, width, height, fps, quality, async depth, b depth,
+# gop, tile columns, tile rows, audio rate, audio channels
+HANDSHAKE_FMT = "<IIQ" + "I" * 11
+AUDIO_HANDSHAKE_FMT = "<IIQ"  # magic, version, token
+FRAME_FMT = "<II"
 FINISH_REQUEST_FMT = "<IQ"  # frames, audio samples
 AUDIO_HEADER_FMT = "<IIIQ"  # size, type, generation, sample index
 ACK_FMT = "<B3sI1024s"
@@ -90,7 +86,7 @@ def make_frame(width: int, height: int, index: int) -> bytes:
 
 
 def send_video(sock: socket.socket, index: int, payload: bytes) -> None:
-    sock.sendall(struct.pack(FRAME_FMT, len(payload), index, VIDEO) + payload)
+    sock.sendall(struct.pack(FRAME_FMT, len(payload), index) + payload)
 
 
 def send_audio(sock: socket.socket, kind: int, generation: int,
@@ -102,7 +98,7 @@ def send_audio(sock: socket.socket, kind: int, generation: int,
 
 def send_finish(sock: socket.socket, frames: int, audio_samples: int) -> None:
     payload = struct.pack(FINISH_REQUEST_FMT, frames, audio_samples)
-    sock.sendall(struct.pack(FRAME_FMT, len(payload), FINAL_FRAME_INDEX, VIDEO) + payload)
+    sock.sendall(struct.pack(FRAME_FMT, len(payload), FINAL_FRAME_INDEX) + payload)
 
 
 def sine_pcm(rate: int, channels: int, start_sample: int, frames: int) -> bytes:
@@ -195,7 +191,6 @@ def main() -> None:
         raise SystemExit("audio channels must be between 1 and 8")
 
     tile_columns, tile_rows = args.tiles
-    flags = FLAG_NV12
     handshake = struct.pack(
         HANDSHAKE_FMT,
         MAGIC,
@@ -204,35 +199,28 @@ def main() -> None:
         args.width,
         args.height,
         args.fps,
-        args.codec,
         args.global_quality,
         args.async_depth,
         args.b_depth,
         args.gop,
         tile_columns,
         tile_rows,
-        args.tile_groups,
-        flags,
         audio_rate,
         audio_channels,
     )
-    assert len(handshake) == 72, len(handshake)
-    assert struct.calcsize(FRAME_FMT) == 12
+    assert len(handshake) == 60, len(handshake)
+    assert struct.calcsize(FRAME_FMT) == 8
     assert struct.calcsize(AUDIO_HEADER_FMT) == 20
-    path = args.output.encode("utf-8")
 
     sock = connect_with_retry(args.port)
     sock.sendall(handshake)
-    sock.sendall(struct.pack("<I", len(path)) + path)
     actual_path = read_ack(sock, "video")
 
     audio_sock = None
     if audio_enabled:
         audio_sock = connect_with_retry(audio_port)
-        audio_handshake = struct.pack(
-            AUDIO_HANDSHAKE_FMT, MAGIC, VERSION, args.token, audio_rate, audio_channels
-        )
-        assert len(audio_handshake) == 24, len(audio_handshake)
+        audio_handshake = struct.pack(AUDIO_HANDSHAKE_FMT, MAGIC, VERSION, args.token)
+        assert len(audio_handshake) == 16, len(audio_handshake)
         audio_sock.sendall(audio_handshake)
         read_ack(audio_sock, "audio")
     print(

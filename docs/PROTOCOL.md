@@ -4,8 +4,11 @@ Canonical narrative spec for the mod ↔ helper protocol. The executable source 
 truth is `shared/protocol.hpp`; update both together. `scripts/helper-selftest.py`
 contains an independent client implementation and must stay in sync.
 
-Current version: **v10**. v9 added explicit FINAL counts; v10 adds an NV12
-pixel-format handshake flag (frame byte size follows the flag).
+Current version: **v11**. v9 added explicit FINAL counts; v10 added an NV12
+pixel-format handshake flag; v11 removes that flag and the other
+constant/redundant fields (codec, tile groups on the wire, the post-handshake
+output path, the audio handshake's rate/channels, and the frame header type),
+leaving the commit rule unchanged.
 
 ## Transport
 
@@ -23,7 +26,7 @@ pixel-format handshake flag (frame byte size follows the flag).
 | Name | Value | Meaning |
 |---|---:|---|
 | `kMagic` | `0x57415231` (`"WAR1"`) | handshake magic |
-| `kVersion` | `10` | current protocol version |
+| `kVersion` | `11` | current protocol version |
 | `kStatusMagic` | `0x57415354` (`"WAST"`) | final-status magic |
 | `kAckAccepted` | `1` | ack accepted |
 | `kAckRejected` | `0` | ack rejected |
@@ -31,20 +34,16 @@ pixel-format handshake flag (frame byte size follows the flag).
 | `kResetFrameIndex` | `0xFFFFFFFE` | discard attempt, keep session |
 | `kAbortFrameIndex` | `0xFFFFFFFD` | discard everything, end session |
 
-Codec: `Codec::AV1 = 2` is the only value. Frame flags:
-`FrameFlags::Nv12 = 1 << 1` selects NV12 transport (payload is
-`width * height * 3/2` bytes: Y plane then interleaved UV plane) and is
-required: the helper rejects any handshake whose `flags` value is not
-exactly `Nv12`. That includes `None` (RGBA handshakes), `FlipVertical`
-(`1 << 0`, reserved and rejected in practice), any combination, and any
-unknown bit. The mod never sends anything but exactly `Nv12`.
-`MessageType::Video = 0`.
+Pixel format and codec are not negotiated in v11: every video payload is NV12
+(`width * height * 3/2` bytes: Y plane then interleaved UV plane) and AV1
+(`av1_vaapi`) is the only encoder. Tile groups likewise travel on the helper's
+argv, not the wire.
 
 ## Message layouts
 
 All structs are `#pragma pack(1)` and sized by `static_assert`.
 
-### Handshake — 72 bytes (video connection)
+### Handshake — 60 bytes (video connection)
 
 | Field | Type | Notes |
 |---|---|---|
@@ -53,25 +52,17 @@ All structs are `#pragma pack(1)` and sized by `static_assert`.
 | `token` | `u64` | random per session, non-zero |
 | `width`, `height` | `u32` | even, game framebuffer size |
 | `fps` | `u32` | output frame rate, 1–120 |
-| `codec` | `u32` | must be `2` (AV1) |
 | `quality` | `u32` | `-global_quality` CQP, 1–51 |
 | `asyncDepth` | `u32` | `-async_depth`, 1–64 |
 | `bDepth` | `u32` | `-b_depth`, 1–4 |
 | `gop` | `u32` | `-g` in frames, 1–10000 |
 | `tileColumns`, `tileRows` | `u32` | `0` = auto; otherwise both non-zero, ≤ 4 |
-| `tileGroups` | `u32` | 1–16; only used when tiles are set |
-| `flags` | `u32` | `FrameFlags` bits |
 | `audioSampleRate` | `u32` | `0` disables audio; else 8000–192000 |
 | `audioChannels` | `u32` | `0` when disabled; else 1–8 (mod sends 2) |
 
-Immediately after the handshake the client sends:
-
-- `u32 pathLength` (1–4096),
-- `pathLength` bytes of the requested Unix output path (not null-terminated).
-
-The helper replies with an `Ack`. It uses the argv output path if the handshake path
-differs (and logs a warning), plans a non-colliding name (`_2`, `_3`, …), and returns
-that planned path.
+The helper replies with an `Ack`. The output path is not sent on the wire: the
+helper's argv `--output` value is authoritative. The helper plans a
+non-colliding name (`_2`, `_3`, …) from it and returns that planned path.
 
 ### Ack — 1032 bytes
 
@@ -84,34 +75,29 @@ that planned path.
 
 Used for the video handshake, each discard/restart, and the audio handshake.
 
-### Audio handshake — 24 bytes (PCM connection)
+### Audio handshake — 16 bytes (PCM connection)
 
 | Field | Type | Notes |
 |---|---|---|
 | `magic` | `u32` | `kMagic` |
 | `version` | `u32` | `kVersion` |
 | `token` | `u64` | must equal the video handshake token |
-| `sampleRate` | `u32` | must equal the video handshake rate |
-| `channels` | `u32` | must equal the video handshake channels |
 
-The helper replies with an `Ack`; the mod checks only `accepted`.
+The sample rate and channel count already arrived in the video handshake, so
+they are not repeated here. The helper replies with an `Ack`; the mod checks
+only `accepted`.
 
-### Video frame/control header — 12 bytes
+### Video frame/control header — 8 bytes
 
 | Field | Type | Notes |
 |---|---|---|
 | `size` | `u32` | payload bytes; `0` for control |
 | `index` | `u32` | frame index or control value |
-| `type` | `u32` | `MessageType::Video` (0) |
 
-For a normal frame, `size` is the byte size for the handshake's pixel format.
-NV12 is the only accepted format, so `size` is `width * height * 3/2`
-(`Nv12` flag required): a full-size Y plane followed by a half-size
-interleaved UV plane, in the same row order the mod produced. RGBA
-handshakes (flags `None`) are rejected, so no RGBA payload is ever produced
-by the mod/helper pair; `width * height * 4` remains only as wire-format
-math in `protocol::frameBytes(w, h, false)`. The mod compensates row order
-with its projection; there is no flip flag in practice. The helper requires `index`
+For a normal frame, `size` is the NV12 byte size, `width * height * 3/2`: a
+full-size Y plane followed by a half-size interleaved UV plane, in the same
+row order the mod produced. The mod compensates row order with its
+projection. The helper requires `index`
 to equal its current frame count (starting at 0 for each attempt). There is no
 explicit duplicate flag: a resent/duplicate frame is simply the next index with
 a previously captured payload.
@@ -181,12 +167,12 @@ resamples. In v9 the audio `Final` carries the final sample count in `sampleInde
 The path in `FinalStatus` is authoritative: the helper may have picked a different
 `_N` name while the recording was buffered in RAM.
 
-## Connection and session flow (v10)
+## Connection and session flow (v11)
 
 1. Helper validates argv, creates the output directory, plans the first output path,
    binds the video listener on `127.0.0.1:ipc-port`, and waits up to 20 s for a
    client.
-2. Mod connects the video socket, sends `Handshake` + path, and reads `Ack`.
+2. Mod connects the video socket, sends `Handshake`, and reads `Ack`.
 3. Helper creates the `/dev/shm` video/PCM buffers and sends the accepted `Ack`.
 4. Helper opens the PCM listener only after the video handshake. It waits up to 20 s
    for the audio client while also watching the video socket for an early abort
@@ -220,23 +206,28 @@ artifacts at all; the helper log is the only diagnostic.
 ## Validation rules
 
 The helper rejects a handshake unless: magic/version/token match; dimensions are
-non-zero and even; fps is non-zero; codec is AV1; quality is 1–51; async depth is
+non-zero and even; fps is non-zero; quality is 1–51; async depth is
 1–64; B-depth is 1–4; GOP is 1–10000; tile columns/rows are both zero or both
-non-zero and ≤ 4; tile groups are 1–16; flags must be exactly `Nv12` (RGBA handshakes and any
-`FlipVertical`/unknown bit are rejected); and audio is either fully disabled or has a
+non-zero and ≤ 4; and audio is either fully disabled or has a
 rate in 8000–192000 with 1–8 channels. The audio handshake must also match the video
-handshake's token, rate, and channel count.
+handshake's token.
 
-## Versioning and commit rule (v10)
+## Versioning and commit rule (v11)
 
 Bump `kVersion` for any layout or semantic change; both sides must reject a mismatch.
 
-v9 made the commit rule explicit; v10 keeps it unchanged and adds only the
-`Nv12` pixel-format handshake flag (frame byte size follows the flag). The
-helper now requires `flags` to be exactly `Nv12`; RGBA handshakes, any
-`FlipVertical` value, and unknown flag bits are rejected:
+v9 made the commit rule explicit; v10 kept it unchanged and added the `Nv12`
+pixel-format handshake flag; v11 keeps it unchanged and strips the fields that
+were constant or redundant: `Handshake.flags` (NV12 is the only format),
+`Handshake.codec` (AV1/`av1_vaapi` is the only encoder; the helper passes the
+literal), `Handshake.tileGroups` (the helper reads it from argv), the output
+path sent after the handshake (argv `--output` is authoritative),
+`AudioHandshake.sampleRate`/`channels` (already in the video handshake), and
+`FrameHeader.type`:
 
-- `kVersion = 10` (v9: `9`).
+- `kVersion = 11` (v10: `10`, v9: `9`). New sizes: `Handshake` 60 bytes,
+  `AudioHandshake` 16 bytes, `FrameHeader` 8 bytes. `Ack`, `FinalStatus`,
+  `AudioHeader`, and `FinishRequest` are unchanged.
 - `FINAL` carries the expected video frame count and audio sample count; the helper
   validates them against the frames it wrote and the PCM it buffered.
 - Audio `Final` carries the final sample index.

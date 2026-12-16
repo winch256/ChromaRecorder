@@ -600,7 +600,7 @@ private:
     size_t frameBytes() const {
         // Single source of truth for the frame byte size: the shared
         // protocol derivation for the NV12 pixel format.
-        return protocol::frameBytes(m_width, m_height, true);
+        return protocol::frameBytes(m_width, m_height);
     }
 
     bool createPboRing() {
@@ -1581,7 +1581,6 @@ arc::Future<> Recorder::runLifecycleAsync(std::shared_ptr<Session> session) {
         const auto audioConnectBegin = Clock::now();
         auto audioConn = co_await session->audioIpc.connect(
             session->settings.audioPort, session->settings.token,
-            session->settings.audioSampleRate, session->settings.audioChannels,
             &session->cancelRequested);
         if (!audioConn) {
             std::string abortError;
@@ -1760,7 +1759,7 @@ bool Recorder::start(RecorderSettings settings, std::string& error) {
     }
 
     const auto frameSize = protocol::frameBytes(
-        session->settings.width, session->settings.height, true);
+        session->settings.width, session->settings.height);
     session->queue.reset(session->settings.queueDepth, frameSize);
 
     auto director = cocos2d::CCDirector::sharedDirector();
