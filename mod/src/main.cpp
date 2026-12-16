@@ -314,39 +314,15 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
         settings.pathError += std::string(label) + ": " + message;
     };
 
-    // Helper: a fresh install uses the copy extracted from the .geode. The
-    // setting default points at {mod_resources_dir}, which Geode resolves to the
-    // temporary unzip directory; after extraction the file actually lives in
-    // Mod::getResourcesDir(). Prefer that real location and keep the
-    // installer-managed helper as an executable-bit fallback.
-    std::string helperRaw;
-    if (overrides.helperPath) {
-        helperRaw = *overrides.helperPath;
-    } else if (settingIsDefault("helper-path")) {
-        auto resource = Mod::get()->getResourcesDir() / "vaapi-recorder-helper";
-        if (auto converted = toSandboxPath(resource.string()); converted.isOk()) {
-            settings.helperPath = converted.unwrap();
-        }
-        if (auto seeded = installDefault("helperPath")) {
-            if (auto converted = toSandboxPath(*seeded); converted.isOk() &&
-                converted.unwrap() != settings.helperPath) {
-                settings.helperFallbackPath = converted.unwrap();
-            }
-        }
-        if (settings.helperPath.empty()) helperRaw = pathSetting("helper-path");
+    // Helper: the only supported copy is the one bundled in the .geode and
+    // extracted to Mod::getResourcesDir(). There is no custom-path setting
+    // or alternate copy to fall back to, so any stale seed for it in
+    // install-defaults.json is simply ignored.
+    auto helperResource = Mod::get()->getResourcesDir() / "vaapi-recorder-helper";
+    if (auto converted = toSandboxPath(helperResource.string()); converted.isOk()) {
+        settings.helperPath = converted.unwrap();
     } else {
-        helperRaw = pathSetting("helper-path");
-    }
-    if (settings.helperPath.empty() && !helperRaw.empty()) {
-        if (auto converted = toSandboxPath(helperRaw); converted.isOk()) {
-            settings.helperPath = converted.unwrap();
-        } else {
-            recordPathError("Helper path", converted.unwrapErr());
-        }
-    }
-    if (settings.helperPath.empty() && settings.helperFallbackPath.empty() &&
-        helperRaw.empty()) {
-        recordPathError("Helper path", "the bundled helper could not be resolved");
+        recordPathError("Helper path", converted.unwrapErr());
     }
 
     auto ffmpegRaw = overrides.ffmpegPath.value_or(stringSetting("ffmpeg-path"));

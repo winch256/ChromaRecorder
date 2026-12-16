@@ -180,31 +180,17 @@ LaunchOutcome launchWithHelper(
 } // namespace
 
 bool spawnHelper(LaunchInfo const& info, std::string& error) {
-    std::string primaryError;
-    const auto outcome = launchWithHelper(info, info.helperPath, primaryError);
+    // Exactly one attempt, with the bundled helper. The chmod status file
+    // inside launchWithHelper still diagnoses a permission failure (the
+    // bundled ELF arrives via Geode resource extraction and may lack the
+    // execute bit); that failure is now simply the reported error.
+    std::string launchError;
+    const auto outcome = launchWithHelper(info, info.helperPath, launchError);
     if (outcome == LaunchOutcome::Ok) return true;
 
-    if (outcome == LaunchOutcome::ChmodFailed &&
-        !info.helperFallbackPath.empty() &&
-        info.helperFallbackPath != info.helperPath) {
-        geode::log::warn(
-            "Bundled helper could not be made executable ({}); trying installer-managed {}",
-            primaryError, info.helperFallbackPath
-        );
-        std::string fallbackError;
-        if (launchWithHelper(info, info.helperFallbackPath, fallbackError) ==
-            LaunchOutcome::Ok) {
-            return true;
-        }
-        error = "helper could not be launched. Bundled: " + primaryError +
-            "; installer-managed: " + fallbackError;
-        return false;
-    }
-
-    error = primaryError.empty() ? "helper could not be launched" : primaryError;
+    error = launchError.empty() ? "helper could not be launched" : launchError;
     if (outcome == LaunchOutcome::ChmodFailed) {
-        error += ". Set 'Helper Unix Path' to an executable helper or reinstall "
-                 "with scripts/install.sh.";
+        error += "; reinstall the mod";
     }
     return false;
 }

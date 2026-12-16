@@ -1,7 +1,8 @@
 # Tier 3 Simplification Plan — NV12/PBO-only capture, bundled-helper-only
 
-**Status:** Step 1 implemented and verified 2026-12-15 (full playtest
-matrix: 28/28 PASS); Steps 2–4 not yet implemented.
+**Status:** Steps 1–2 implemented and verified 2026-12-15 (Step 1 full
+playtest matrix: 28/28 PASS; Step 2 full playtest matrix: 27/27 PASS minus
+the deleted `bad-helper-path` case); Steps 3–4 not yet implemented.
 **Scope:** Remove the RGBA fallback, the synchronous-readback fallback, and the
 installer-managed helper backup; then bump the wire protocol to v11 and strip
 the now-constant/redundant handshake fields (full Tier 2 field set, new
@@ -203,47 +204,54 @@ Depends on nothing in Step 1 technically, but do it after so each step stays
 reviewable. The goal: exactly one helper source,
 `Mod::get()->getResourcesDir() / "vaapi-recorder-helper"`.
 
-- [ ] `mod/mod.json`: delete the `helper-path` setting (~178-183).
-- [ ] `mod/src/recorder.hpp`: delete `RecorderSettings::helperFallbackPath`.
-- [ ] `mod/src/recording_session.hpp`: delete `SessionOverrides::helperPath`.
-- [ ] `mod/src/main.cpp` (`buildRecorderSettings`, ~322-355): collapse helper
+- [x] `mod/mod.json`: delete the `helper-path` setting (~178-183).
+- [x] `mod/src/recorder.hpp`: delete `RecorderSettings::helperFallbackPath`.
+- [x] `mod/src/recording_session.hpp`: delete `SessionOverrides::helperPath`.
+- [x] `mod/src/main.cpp` (`buildRecorderSettings`, ~322-355): collapse helper
       resolution to the single bundled path converted with `toSandboxPath()`;
       on conversion failure use the existing `recordPathError("Helper path",…)`
       plumbing. Delete the `settingIsDefault("helper-path")` sentinel branch,
       the `installDefault("helperPath")` seeding, and `helperRaw` handling.
       (`settingIsDefault` is still used for `output-directory` — keep it.)
-- [ ] `mod/src/recorder.cpp` (`prepareRecorderPaths`, ~79-113): delete the
+- [x] `mod/src/recorder.cpp` (`prepareRecorderPaths`, ~79-113): delete the
       entire fallback block. Primary helper missing/not-a-file is a hard
       error: e.g. *"Bundled helper not found at <path>; reinstall the mod"*
       (append no `install.sh` advice — the installer no longer carries a copy).
-- [ ] `mod/src/wine_spawn.hpp`: delete `LaunchInfo::helperFallbackPath`.
-- [ ] `mod/src/wine_spawn.cpp`: `spawnHelper` makes exactly one
+- [x] `mod/src/wine_spawn.hpp`: delete `LaunchInfo::helperFallbackPath`.
+- [x] `mod/src/wine_spawn.cpp`: `spawnHelper` makes exactly one
       `launchWithHelper` attempt. The retry-on-`ChmodFailed` logic (~187-202)
       goes away; the chmod status-file mechanism inside `launchWithHelper`
       stays, since it is how a permission failure is diagnosed instead of a
       silent IPC timeout.
-- [ ] `mod/src/recorder.cpp` (`runLifecycleAsync`, ~1642): delete the
+- [x] `mod/src/recorder.cpp` (`runLifecycleAsync`, ~1642): delete the
       `launch.helperFallbackPath` copy line.
-- [ ] `mod/src/playtest.cpp`: delete the `helperPath` job-parse lines
+- [x] `mod/src/playtest.cpp`: delete the `helperPath` job-parse lines
       (~526-527). Delete case `scripts/playtest/cases/bad-helper-path.json`
       (it tested the now-impossible custom-path override; the missing-file
       error path is covered by code review / the Step 2 verification below).
-- [ ] The per-launch `chmod 0755` in the generated bootstrap script
+- [x] The per-launch `chmod 0755` in the generated bootstrap script
       (`wine_spawn.cpp` ~92-97) **stays**. The bundled ELF arrives via Geode
       resource extraction and may lack the execute bit; chmod failure is now
       simply the reported error.
 
 ### Step 2 verification
 
-- [ ] `build-all.sh`; confirm `unzip -l mod/build-win/*.geode` lists
+- [x] `build-all.sh`; confirm `unzip -l mod/build-win/*.geode` lists
       `resources/vaapi-recorder-helper`.
-- [ ] Remove any bottle helper copy (`$BOTTLE_PREFIX/drive_c/geode-recorder/`)
-      and any `helperPath` key in `install-defaults.json`, install the fresh
-      `.geode`, record successfully — proves bundled-only end to end, and that
-      a stale `helperPath` seed is ignored.
-- [ ] Playtest matrix passes minus `bad-helper-path`.
-- [ ] Grep gate: `helperFallback|helperPath|helper-path` returns nothing
-      outside `docs/archive/` and `scripts/` test staging (Step 4).
+- [x] Bundled-only end to end: with the bottle helper copy
+      (`$BOTTLE_PREFIX/drive_c/geode-recorder/`) replaced by garbage and a
+      bogus `helperPath` seed (`/nonexistent/vaapi-recorder-helper`) in
+      `install-defaults.json`, `flat-video` still records successfully
+      (444 frames) — the mod ignores both and uses the bundled helper.
+      (Literal removal of the bottle copy is blocked by the playtest
+      harness's bottle-helper preflight check until Step 4; the
+      garbage-copy test is stronger.)
+- [x] Playtest matrix passes minus `bad-helper-path`.
+- [x] Grep gate: `helperFallback|helper-path` (and the
+      `installDefault("helperPath")` seeding / `overrides.helperPath`
+      plumbing) returns nothing outside `docs/archive/`, this plan, and
+      `scripts/` test staging (Step 4). The primary bundled-path field
+      `helperPath` (`RecorderSettings`/`LaunchInfo`) intentionally remains.
 
 ## Step 3 — Protocol v11: strip constant/redundant wire fields
 
@@ -379,8 +387,10 @@ Tier 1 work, still deferred.
 - [ ] Docs: `README.md` (~27, ~66) installer/help­er sentences;
       `docs/TESTING.md` install-defaults test (~211-214) — drop the
       helper-fallback steps, keep/replace with the Step 2 verification;
-      `docs/ARCHITECTURE.md` "Why this split" (~36) helper-resolution text;
-      `docs/PLAYTEST.md` if it references the bottle helper.
+      `docs/ARCHITECTURE.md` "Why this split" (~36) helper-resolution text
+      and `docs/PLAYTEST.md` `record.helperPath` / `bad-helper-path` rows
+      (both already updated in Step 2; revisit only for bottle-helper
+      references).
 
 ### Step 4 verification
 

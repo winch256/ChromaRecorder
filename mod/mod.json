@@ -163,12 +163,6 @@
       "type": "title",
       "name": "Native Helper"
     },
-    "helper-path": {
-      "type": "file",
-      "name": "Helper Unix Path",
-      "description": "Linux path inside the Bottles/Wine sandbox. The mod converts Z:\\ and C:\\ paths automatically; spaces and shell metacharacters are supported. Leave the default to use the helper bundled with the mod.",
-      "default": "{mod_resources_dir}/vaapi-recorder-helper"
-    },
     "ipc-port": {
       "type": "int",
       "name": "Local IPC Port",

@@ -519,8 +519,6 @@ bool parseJob(std::string const& text, Job& job, std::string& error) {
     if (!output.empty()) job.overrides.output = output;
     auto outputDirectory = jsonString(record, "outputDirectory", "");
     if (!outputDirectory.empty()) job.overrides.outputDirectory = outputDirectory;
-    auto helperPath = jsonString(record, "helperPath", "");
-    if (!helperPath.empty()) job.overrides.helperPath = helperPath;
     auto ffmpegPath = jsonString(record, "ffmpegPath", "");
     if (!ffmpegPath.empty()) job.overrides.ffmpegPath = ffmpegPath;
     auto device = jsonString(record, "device", "");

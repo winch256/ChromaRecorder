@@ -44,9 +44,6 @@ struct RecordingStateChangedEvent
 
 struct RecorderSettings : StreamSettings {
     std::string helperPath;
-    /// Installer-managed helper to try if the bundled resource helper cannot be
-    /// made executable. Empty when no fallback was found.
-    std::string helperFallbackPath;
     std::string ffmpegPath;
     std::string device;
     /// Optional helper-side session log. Empty leaves the normal installs

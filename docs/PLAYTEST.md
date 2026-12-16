@@ -202,7 +202,7 @@ Job fields:
 | `record` | Recorder overrides; omitted values use the documented defaults |
 | `record.debugTiming` | Enable per-session timing lines |
 | `record.output` / `record.outputDirectory` | Override the output file/directory; accepts Unix, `Z:\`, or `C:\` paths |
-| `record.helperPath` / `record.ffmpegPath` / `record.device` | Override runtime paths; accepts Unix, `Z:\`, or `C:\` paths |
+| `record.ffmpegPath` / `record.device` | Override runtime paths; accepts Unix, `Z:\`, or `C:\` paths |
 | `record.ipcPort` | Override the helper IPC port |
 | `record.hidePreview` | Hide the game preview during capture |
 | `actions` | Timed in-game actions |
@@ -419,7 +419,6 @@ playtest run, then rebuild normally to return the bottle to a release install.
 | `abort-mid-recording` | `auto_flat` | `abort` end mode | no artifacts, helper abort log |
 | `existing-suffix` | `auto_flat` | pre-existing output | `_2.mp4`, original untouched |
 | `start-stop-soak` | `auto_flat` | 10 cycles × 30 frames | `_2`…`_10` suffix, no leaks/orphans |
-| `bad-helper-path` | `auto_flat` | missing helper path | start refused with "Helper not found", no crash, no MP4 |
 | `busy-port` | `auto_flat` | occupied IPC port | error, no crash |
 | `bad-device` | `auto_flat` | invalid VAAPI node | error/failed, status + ffmpeg log, no partial MP4 |
 | `kill-mid-recording` | `auto_flat` | kill game process | helper stream error, no artifacts/orphans |
@@ -491,8 +490,7 @@ Case-specific checks:
   `report.overlapProbeRejected` is true.
 * **Settings:** the `Recording started` line and helper status/ffmpeg log reflect
   the requested values.
-* **Error paths:** a missing helper is rejected before launch with a
-  "Helper not found" error. Bad port/device runs report an `error` (or accepted
+* **Error paths:** bad port/device runs report an `error` (or accepted
   `failed`) outcome with no crash, no final MP4, and error status only where the
   helper reached the encoder.
 * **Kill/crash:** the killed game leaves no report or final artifacts; the helper

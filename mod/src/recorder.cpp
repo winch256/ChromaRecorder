@@ -76,40 +76,14 @@ bool prepareRecorderPaths(RecorderSettings& settings, std::string& error) {
 
     if (!convert(settings.helperPath, "Helper path")) return false;
 
-    auto helper = requireSandboxFile(settings.helperPath, "Helper");
+    auto helper = requireSandboxFile(settings.helperPath, "Bundled helper");
     if (helper.isErr()) {
-        bool usedFallback = false;
-        if (!settings.helperFallbackPath.empty()) {
-            std::string fallback = settings.helperFallbackPath;
-            if (convert(fallback, "Installer helper")) {
-                auto fallbackFile = requireSandboxFile(fallback, "Installer helper");
-                if (fallbackFile.isOk()) {
-                    geode::log::warn(
-                        "Bundled helper unavailable ({}); using installer helper at {}",
-                        helper.unwrapErr(), fallback
-                    );
-                    settings.helperPath = fallback;
-                    usedFallback = true;
-                }
-            }
-        }
-        if (!usedFallback) {
-            error = helper.unwrapErr() +
-                ". Reinstall the mod with scripts/install.sh or set a valid Helper Unix Path.";
-            return false;
-        }
-        settings.helperFallbackPath.clear();
-    } else if (!settings.helperFallbackPath.empty()) {
-        // Only keep a fallback that actually exists; otherwise the chmod retry
-        // in wine_spawn would produce a second, less useful error.
-        std::string fallback = settings.helperFallbackPath;
-        auto convertedFallback = toSandboxPath(fallback);
-        if (convertedFallback.isOk() &&
-            requireSandboxFile(convertedFallback.unwrap(), "Installer helper").isOk()) {
-            settings.helperFallbackPath = convertedFallback.unwrap();
-        } else {
-            settings.helperFallbackPath.clear();
-        }
+        // requireSandboxFile already names the path ("Bundled helper not
+        // found at <path>: ..." / "... is not a regular file: ..."). The
+        // bundled helper is the only copy the mod uses, so a missing or
+        // invalid file is a hard error with no fallback to try.
+        error = helper.unwrapErr() + "; reinstall the mod";
+        return false;
     }
 
     if (!convert(settings.ffmpegPath, "ffmpeg path")) return false;
@@ -1554,7 +1528,6 @@ arc::Future<> Recorder::runLifecycleAsync(std::shared_ptr<Session> session) {
 
     LaunchInfo launch;
     launch.helperPath = session->settings.helperPath;
-    launch.helperFallbackPath = session->settings.helperFallbackPath;
     launch.ffmpegPath = session->settings.ffmpegPath;
     launch.device = session->settings.device;
     launch.output = session->settings.output;

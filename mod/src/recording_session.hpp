@@ -28,7 +28,6 @@ struct SessionOverrides {
     std::optional<bool> forceTps;
     std::optional<bool> hidePreview;
     std::optional<uint16_t> port;
-    std::optional<std::string> helperPath;
     std::optional<std::string> ffmpegPath;
     std::optional<std::string> device;
     std::optional<std::string> sessionLog;
