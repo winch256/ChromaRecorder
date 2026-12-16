@@ -19,3 +19,6 @@ __pycache__/
 *.swp
 *.swo
 .DS_Store
+
+# External resources
+.ref
