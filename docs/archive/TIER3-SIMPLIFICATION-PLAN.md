@@ -1,6 +1,7 @@
 # Tier 3 Simplification Plan — NV12/PBO-only capture, bundled-helper-only
 
-**Status:** Steps 1–4 implemented and verified 2026-12-15 (Step 1 full
+**Status:** Completed and archived 2026-12-15; all four steps implemented
+and verified (Step 1 full
 playtest matrix: 28/28 PASS; Step 2 full playtest matrix: 27/27 PASS minus
 the deleted `bad-helper-path` case; Step 3 full playtest matrix: 27/27 PASS,
 helper tests host + Flatpak: 19/19 each, async-IPC test: ok; Step 4:
