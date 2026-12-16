@@ -162,15 +162,6 @@ public:
     void requestPendingRecording();
     void clearPendingRecording();
 
-    /// Death/respawn discard state shared by the player, PlayLayer, and
-    /// GJBaseGameLayer hooks. Marking is a no-op unless a session is actually
-    /// recording. Main thread only.
-    void markPlayerDied();
-    /// Returns true when a death should discard the current attempt and clears
-    /// the flag in all cases.
-    bool consumeRespawnDiscard();
-    void clearPlayerDied();
-
     /// Remaining real time to burn when force-tps is active. `CCScheduler` is a
     /// CCObject rather than a CCNode, so Geode `Fields` cannot be attached to
     /// it; the singleton scheduler's accumulator lives with the session state.
@@ -219,7 +210,6 @@ private:
     // Main-thread hook state. None of these are touched by the workers.
     bool m_capturing = false;
     bool m_pendingRecord = false;
-    bool m_diedWhileRecording = false;
     double m_forceTpsAccumulator = 0.0;
     cocos2d::CCDirectorDelegate* m_oldProjectionDelegate = nullptr;
     cocos2d::CCDirectorDelegate* m_newProjectionDelegate = nullptr;

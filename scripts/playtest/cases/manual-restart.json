@@ -25,8 +25,8 @@
     "fps": 60,
     "requireCompletedLevel": true,
     "requireStatus": true,
-    "discards": 0,
-    "forbidHelperDiscardLog": true,
+    "discards": 1,
+    "helperDiscardLogs": 1,
     "minDurationSeconds": 3.0,
     "maxDurationSeconds": 40.0,
     "logMarkers": ["PLAYTEST action=restart"]

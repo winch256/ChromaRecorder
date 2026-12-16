@@ -409,7 +409,6 @@ bool startRecordingWithSettings(RecorderSettings const& settings, std::string& e
     }
 
     resetLayerCaptureTiming(playLayer);
-    recorder.clearPlayerDied();
     return recorder.start(settings, error);
 }
 
@@ -421,7 +420,6 @@ bool startRecordingWithOverrides(SessionOverrides const& overrides, std::string&
 
 void resetCaptureState() {
     resetLayerCaptureTiming(PlayLayer::get());
-    Recorder::get().clearPlayerDied();
 }
 
 void stopRecordingForPlaytest(bool discard) {
@@ -788,16 +786,56 @@ void resetLayerCaptureTiming(GJBaseGameLayer* layer) {
     Recorder::get().setForceTpsAccumulator(0.0);
 }
 
+/// Every outermost PlayLayer level reset begins a new attempt, whether it
+/// follows a death, a checkpoint respawn, or a manual restart. Manual
+/// restarts (pause-menu Restart, the `R` shortcut) reach `resumeAndRestart`,
+/// which forwards to `resetLevelFromStart`/`fullReset` or `resetLevel`; those
+/// entry points nest on one stack and some call each other, so only the
+/// outermost exit discards -- inner exits would send a second, empty discard
+/// to the helper. Resets that run while idle (starting a take resets to the
+/// beginning first) discard nothing. Main thread only, like the hooks.
+struct LevelResetScope {
+    explicit LevelResetScope(Recorder& recorder)
+        : m_recorder(recorder),
+          m_outermost(++depth() == 1),
+          m_wasRecording(m_outermost && recorder.isRecording()) {}
+    ~LevelResetScope() { --depth(); }
+    LevelResetScope(LevelResetScope const&) = delete;
+    LevelResetScope& operator=(LevelResetScope const&) = delete;
+
+    /// Discards the pre-reset attempt when this is the outermost reset of an
+    /// active recording. Returns true exactly when discardFrames() ran.
+    bool finish() {
+        if (m_finished) return false;
+        m_finished = true;
+        if (!m_outermost || !m_wasRecording || !m_recorder.isRecording()) return false;
+        m_recorder.discardFrames();
+        return true;
+    }
+
+private:
+    static int& depth() {
+        static int value = 0;
+        return value;
+    }
+
+    Recorder& m_recorder;
+    bool m_outermost;
+    bool m_wasRecording;
+    bool m_finished = false;
+};
+
 } // namespace
 
 class $modify(PlayLayerHook, PlayLayer) {
     static void onModify(auto& self) {
         // These lifecycle hooks are outermost (lowest priority): First makes
         // our pre-code run before, and our post-code run after, every other
-        // mod's handler. Death/checkpoint bookkeeping must happen before
-        // another mod can trigger a respawn, while level-done and capture
-        // timing resets must happen after their completion/reset handlers
-        // return. onEnterTransitionDidFinish() therefore starts a pending REC
+        // mod's handler. Level-done flags and capture timing resets must
+        // happen after their completion/reset handlers return, and a level
+        // reset must discard the previous attempt only once the outermost
+        // reset finishes (see LevelResetScope).
+        // onEnterTransitionDidFinish() therefore starts a pending REC
         // session only once level setup is complete, and onQuit() stops
         // recording before other teardown runs.
         for (auto const name : {
@@ -806,6 +844,9 @@ class $modify(PlayLayerHook, PlayLayer) {
                  "PlayLayer::levelComplete",
                  "PlayLayer::loadFromCheckpoint",
                  "PlayLayer::resetLevel",
+                 "PlayLayer::resetLevelFromStart",
+                 "PlayLayer::fullReset",
+                 "PlayLayer::resumeAndRestart",
              }) {
             if (!self.setHookPriorityPre(name, Priority::First)) {
                 log::warn("Failed to set {} hook priority", name);
@@ -828,7 +869,6 @@ class $modify(PlayLayerHook, PlayLayer) {
     void onQuit() {
         auto& recorder = Recorder::get();
         recorder.clearPendingRecording();
-        recorder.clearPlayerDied();
         // Leaving the level throws away the attempt: no MP4, no status file.
         ::stopRecording(true);
 #ifdef VAAPI_PLAYTEST
@@ -838,7 +878,6 @@ class $modify(PlayLayerHook, PlayLayer) {
     }
 
     void levelComplete() {
-        Recorder::get().clearPlayerDied();
         PlayLayer::levelComplete();
         if (auto* fields = layerFields(this)) fields->m_levelDone = true;
 #ifdef VAAPI_PLAYTEST
@@ -847,20 +886,58 @@ class $modify(PlayLayerHook, PlayLayer) {
     }
 
     void loadFromCheckpoint(CheckpointObject* object) {
-        Recorder::get().markPlayerDied();
+        LevelResetScope resetScope(Recorder::get());
         PlayLayer::loadFromCheckpoint(object);
+        resetLayerCaptureTiming(this);
+        bool const discarded = resetScope.finish();
+#ifdef VAAPI_PLAYTEST
+        vaapi_recorder::playtest::onRespawn(discarded);
+#endif
+        (void)discarded;
     }
 
     void resetLevel() {
-        auto& recorder = Recorder::get();
-        bool shouldDiscard = recorder.consumeRespawnDiscard();
-
+        LevelResetScope resetScope(Recorder::get());
         PlayLayer::resetLevel();
         resetLayerCaptureTiming(this);
-        if (shouldDiscard) recorder.discardFrames();
+        bool const discarded = resetScope.finish();
 #ifdef VAAPI_PLAYTEST
-        vaapi_recorder::playtest::onRespawn(shouldDiscard);
+        vaapi_recorder::playtest::onRespawn(discarded);
 #endif
+        (void)discarded;
+    }
+
+    void resetLevelFromStart() {
+        LevelResetScope resetScope(Recorder::get());
+        PlayLayer::resetLevelFromStart();
+        resetLayerCaptureTiming(this);
+        bool const discarded = resetScope.finish();
+#ifdef VAAPI_PLAYTEST
+        vaapi_recorder::playtest::onRespawn(discarded);
+#endif
+        (void)discarded;
+    }
+
+    void fullReset() {
+        LevelResetScope resetScope(Recorder::get());
+        PlayLayer::fullReset();
+        resetLayerCaptureTiming(this);
+        bool const discarded = resetScope.finish();
+#ifdef VAAPI_PLAYTEST
+        vaapi_recorder::playtest::onRespawn(discarded);
+#endif
+        (void)discarded;
+    }
+
+    void resumeAndRestart(bool fromStart) {
+        LevelResetScope resetScope(Recorder::get());
+        PlayLayer::resumeAndRestart(fromStart);
+        resetLayerCaptureTiming(this);
+        bool const discarded = resetScope.finish();
+#ifdef VAAPI_PLAYTEST
+        vaapi_recorder::playtest::onRespawn(discarded);
+#endif
+        (void)discarded;
     }
 };
 
@@ -868,9 +945,11 @@ class $modify(PlayerDeathHook, PlayerObject) {
     static void onModify(auto& self) {
         auto const name = "PlayerObject::playerDestroyed";
 
-        // Mark the death before other death hooks run so a subsequent reset in
-        // the same tick still discards the failed attempt. Optional EclipseMenu
-        // anchor; absent is normal and leaves Priority::First in place.
+        // Report the death before other death hooks run so a respawn another
+        // mod triggers in the same tick cannot beat the notification (the
+        // reset hooks discard the failed attempt when the respawn runs).
+        // Optional EclipseMenu anchor; absent is normal and leaves
+        // Priority::First in place.
         if (!self.setHookPriorityPre(name, Priority::First)) {
             log::warn("Failed to set {} hook priority", name);
         }
@@ -878,13 +957,11 @@ class $modify(PlayerDeathHook, PlayerObject) {
     }
 
     void playerDestroyed(bool noEffects) {
-        auto& recorder = Recorder::get();
-        if (recorder.isRecording()) {
-            recorder.markPlayerDied();
 #ifdef VAAPI_PLAYTEST
+        if (Recorder::get().isRecording()) {
             vaapi_recorder::playtest::onPlayerDeath();
-#endif
         }
+#endif
         PlayerObject::playerDestroyed(noEffects);
     }
 };

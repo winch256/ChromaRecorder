@@ -97,7 +97,7 @@ Actions are scheduled by **game time or frame index**, not wall-clock time, so
 |---|---|
 | `stop` | Stop and finalize normally |
 | `discard` | Request a discard without a real death (test hook only) |
-| `restart` | Built-in `PlayLayer::resetLevel` while recording; not a death, so it does not discard |
+| `restart` | Built-in `PlayLayer::resetLevel` while recording; a manual restart, so it discards the previous attempt like a death respawn |
 | `die` | Force a real death via `PlayerObject::playerDestroyed` (test hook) |
 | `quit` | Built-in `PlayLayer::onQuit` / leave-level path |
 | `start` | Log-only marker; recording already starts automatically when the level is ready |
@@ -109,8 +109,8 @@ End modes: `stopAfterFrames`, `stopAfterSeconds`, `onLevelComplete`, `onDeath`
 (leave the stop to the recorder's own auto-stop path). The death path detects
 real deaths through `PlayerObject::playerDestroyed`, because
 `PlayLayer::destroyPlayer` also fires for non-fatal collisions. `restart`
-intentionally leaves the death flag clear so the reset is captured rather than
-discarded.
+discards the pre-restart attempt exactly like a death respawn, matching a
+manual restart in normal play (pause-menu Restart / the `R` shortcut).
 
 `onLevelComplete` stops the take from the harness. `recorderStop` instead leaves
 finalization to the production auto-stop logic, so fixed-delay and music-end
@@ -414,7 +414,7 @@ playtest run, then rebuild normally to return the bottle to a release install.
 | `complete-music` | `auto_flat` | `recorderStop`, music stop 1 s | waiting line, music stop, reason |
 | `death-discard` | `auto_death` | stop 30 frames after respawn | one discard, dropped-frame proof, final MP4 |
 | `multi-discard` | `auto_death` | stop after three respawns | three discards, one surviving attempt |
-| `manual-restart` | `auto_flat` | restart at frame 120 | recording continues, no discard |
+| `manual-restart` | `auto_flat` | restart at frame 120 | one discard; only the post-restart attempt is saved |
 | `quit-abort` | `auto_flat` | quit while recording | no artifacts, outcome `quit` |
 | `abort-mid-recording` | `auto_flat` | `abort` end mode | no artifacts, helper abort log |
 | `existing-suffix` | `auto_flat` | pre-existing output | `_2.mp4`, original untouched |

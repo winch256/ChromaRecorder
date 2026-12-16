@@ -1100,20 +1100,6 @@ void Recorder::clearPendingRecording() {
     m_pendingRecord = false;
 }
 
-void Recorder::markPlayerDied() {
-    if (isRecording()) m_diedWhileRecording = true;
-}
-
-bool Recorder::consumeRespawnDiscard() {
-    const bool discard = m_diedWhileRecording && isRecording();
-    m_diedWhileRecording = false;
-    return discard;
-}
-
-void Recorder::clearPlayerDied() {
-    m_diedWhileRecording = false;
-}
-
 double Recorder::forceTpsAccumulator() const {
     return m_forceTpsAccumulator;
 }

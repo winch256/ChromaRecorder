@@ -17,7 +17,7 @@ covers the runtime process/data-flow design.
 │  │   ← Ack with planned path         │◄─────────┤ plan free output path                │  │
 │  │ FMOD DSP → lock-free ring ────────┼─ TCP PCM►│ sample-indexed f32le → RAM PCM file  │  │
 │  │ FBO capture + PBO readback        ├─────────►│ NV12 frames → ffmpeg stdin           │  │
-│  │ death/respawn → discard control   ├─────────►│ kill ffmpeg, clear RAM files         │  │
+│  │ death/manual restart → discard    ├─────────►│ kill ffmpeg, clear RAM files         │  │
 │  │   ← fresh Ack (new planned path)  │◄─────────┤ restart ffmpeg, keep session open    │  │
 │  │ stop → final markers (both sockets)────────►│ drain PCM, wait ffmpeg, mux FLAC      │  │
 │  │ ← FinalStatus / error notice      │◄─────────┤ copy MP4 to disk, send status        │  │
@@ -68,12 +68,11 @@ new `PlayLayer` therefore starts with zeroed timing, while `resetLevel()` resets
 the same fields explicitly for a respawn. The `PlayLayer` hooks use
 `geode::cast::modify_cast` to reach the base layer's fields.
 
-Cross-hook session state lives in `Recorder`: the deferred REC start, the
-death/respawn discard flag, and the `isCapturing()` flag that the shader-layer
-hook reads. `captureFrame()` sets the capture flag with a scope guard, so an
-early return cannot leave it set. The force-TPS accumulator is also in
-`Recorder` because `CCScheduler` is a `CCObject` rather than a `CCNode`, so
-Geode cannot attach `Fields` to it.
+Cross-hook session state lives in `Recorder`: the deferred REC start and the
+`isCapturing()` flag that the shader-layer hook reads. `captureFrame()` sets
+the capture flag with a scope guard, so an early return cannot leave it set.
+The force-TPS accumulator is also in `Recorder` because `CCScheduler` is a
+`CCObject` rather than a `CCNode`, so Geode cannot attach `Fields` to it.
 
 ### Hook ordering
 
@@ -104,9 +103,10 @@ fallback remains.
   Other mods' scale/transform fixes still compose, and the original scale is
   restored even if it was not 1.
 * `PlayLayer` lifecycle hooks and `PlayerObject::playerDestroyed` run first
-  (`Priority::First`, before EclipseMenu). Death/checkpoint marks happen before
-  another mod can trigger a respawn, and level-done/timing resets or recording
-  stops happen after other completion/reset/quit handlers return.
+  (`Priority::First`, before EclipseMenu). The death notification happens before
+  another mod can trigger a respawn, and level-done/timing resets, the
+  previous-attempt discard for a level reset, and recording stops happen after
+  other completion/reset/quit handlers return.
 
 Ordering can make concurrent hooks deterministic, not compatible: running a
 second internal recorder that also rewrites scheduler `dt` at the same time is
@@ -139,7 +139,7 @@ still unsupported.
 5. If every slot is still owned by the worker, the producer queues a tiny duplicate marker instead of capturing; the worker re-sends its latest frame from a dedicated swapped buffer with the next index. That buffer lets the worker release the ring slot immediately, so depth 1 still captures new frames whenever the worker catches up. A PBO frame that is not ready by the next tick also becomes a duplicate marker. Discards invalidate queued frames, the remembered frame, and any in-flight PBOs with a generation counter. Real frames and duplicate markers share one FIFO (`FrameQueue::m_ready`) in tick order, and `waitAsync()` pops only the front: a queued duplicate hold is never overtaken by a later real frame. This ordering is a correctness invariant, not an optimization target — the reverted Step 1.2 counter that prioritized real frames over pending duplicates compressed gameplay into the first ~39 s and left a frozen tail at EOF (see the Step 1.2 result in `docs/archive/4K60-PERFORMANCE-PLAN.md`).
 6. The video and audio workers own separate sockets; no ffmpeg code runs in the game process. PCM is streamed continuously with a monotonic sample index instead of being paced by video frame index, so stalls cannot cause silence padding or dropped samples after capture begins. The helper writes each contiguous chunk to `/dev/shm` and muxes by sample timing without `-shortest`. Geode logs a final `Frame handoff: sent ...` line with frame and audio counters.
 7. `LevelInfoLayer`'s small top-left **REC** button sets a pending flag then calls vanilla `onPlay()`. `PlayLayer::onEnterTransitionDidFinish()` consumes it and calls `startRecording()`, with a `GJBaseGameLayer::update()` fallback in case the scene hook runs before `PlayLayer::get()` is set. The keybind instead resets `PlayLayer` to the start then records; pressing it again stops and finalizes the session.
-8. `destroyPlayer()`/`loadFromCheckpoint()` mark a death; the following `resetLevel()` resets capture timers, requests a PCM ring clear, and asks both workers to discard the failed attempt. A shared generation is sent in the video reset payload and in the audio reset marker; the helper drops stale samples, clears its RAM buffers, restarts ffmpeg, and resumes frame/sample index 0.
+8. Any outermost level reset while recording discards the previous attempt: a death respawn (`resetLevel()` after `playerDestroyed`), a checkpoint respawn (`loadFromCheckpoint()`), and a manual restart alike. Manual restarts reach `resumeAndRestart()` (pause-menu Restart / the `R` shortcut) and forward to `resetLevelFromStart()`/`fullReset()` or `resetLevel()`, so all of those entry points are hooked and a main-thread depth counter (`LevelResetScope`) makes only the outermost exit discard -- nested resets on one stack would otherwise send a second, empty discard to the helper. The discard resets capture timers, requests a PCM ring clear, and asks both workers to discard the failed attempt. A shared generation is sent in the video reset payload and in the audio reset marker; the helper drops stale samples, clears its RAM buffers, restarts ffmpeg, and resumes frame/sample index 0. Resets that run while idle (the recording keybind resets to the beginning before starting) discard nothing.
 9. On stop, the recorder flushes the last in-flight PBO (bounded 100 ms) while the session is still `Recording`, then the video worker drains published frames and sends the final-frame marker while the audio worker drains the DSP tail and sends the audio final marker. The helper waits for both, finishes video encoding, muxes FLAC in `/dev/shm`, copies the MP4 to storage, then returns the actual final path for the in-game notice.
 10. When `levelComplete()` fires, `endscreen-seconds` acts as a minimum delay. With **Wait for Music End** enabled (default), `GJBaseGameLayer::update()` polls `FMODAudioEngine::m_backgroundMusicChannel->isPlaying()` and only stops once that channel group is no longer playing. With it disabled, recording stops as soon as the delay expires. If the engine or channel group is unavailable, the mod logs one warning and falls back to the fixed delay. There is no timeout: an endless music channel keeps recording until the keybind stops it.
 

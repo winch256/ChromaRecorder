@@ -739,8 +739,9 @@ void onGameUpdate(float) {
             failJob("startRecording", "PlayLayer is not ready for the next soak cycle");
             return;
         }
-        // Clear the death flag before resetting so the level restart is not
-        // mistaken for a death discard.
+        // The previous take has finalized, so the recorder is idle: resetting
+        // to restart the level discards nothing and must not touch the next
+        // take, which starts right after.
         resetCaptureState();
         playLayer->resetLevelFromStart();
         g_state.stopping = false;
@@ -833,8 +834,9 @@ void onRespawn(bool discarded) {
         g_state.deathStopFrame > 0) {
         return;
     }
-    // `resetLevel` performs the automatic discard for a death. Arming the stop
-    // here guarantees the final recording contains only the respawned attempt.
+    // The level-reset hooks perform the automatic discard for a death (and
+    // for a manual restart). Arming the stop here guarantees the final
+    // recording contains only the respawned attempt.
     if (!discarded) return;
     if (g_state.deathsSeen < g_state.job.deathCount) return;
     g_state.deathStopFrame = g_state.capturedFrames + g_state.job.deathDelayFrames;
