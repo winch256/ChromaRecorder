@@ -205,6 +205,8 @@ Job fields:
 | `record.ffmpegPath` / `record.device` | Override runtime paths; accepts Unix, `Z:\`, or `C:\` paths |
 | `record.ipcPort` | Override the helper IPC port |
 | `record.hidePreview` | Hide the game preview during capture |
+| `record.singleRender` | Use the opt-in single-render capture path |
+| `record.previewAtCaptureRate` | With `singleRender`, repeat the last FBO on non-capture display frames |
 | `actions` | Timed in-game actions |
 | `end.mode` | `stopAfterFrames`, `stopAfterSeconds`, `onLevelComplete`, `onDeath`, `quit`, `abort`, `recorderStop` |
 | `end.frames` / `end.seconds` | Stop threshold for the fixed modes |

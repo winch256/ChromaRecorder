@@ -35,6 +35,10 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
+// Cap queued capture ticks so a long stall where visit() does not run cannot
+// grow an unbounded backlog of duplicate frames. 1024 ticks is ~17 s at 60 fps.
+constexpr uint32_t kMaxPendingCaptureTicks = 1024;
+
 double elapsedMs(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
@@ -433,28 +437,55 @@ public:
         return -1;
     }
 
-    /// Renders into the FBO and starts an asynchronous readback into `slot`.
-    /// The fence is polled with zero timeout on a later tick so the game thread
-    /// never waits for the GPU.
-    void renderAndIssuePbo(cocos2d::CCNode* node, int slot, uint64_t generation,
-                           DurationHistogram* renderTiming = nullptr,
-                           DurationHistogram* readbackTiming = nullptr) {
-        if (slot < 0 || slot >= static_cast<int>(kPboCount) || !node) return;
+    bool presentReady() const {
+        return m_presentProgram != 0 && m_quadVao != 0 && m_texture != 0;
+    }
 
-        auto& pbo = m_pbo[static_cast<size_t>(slot)];
+    /// Selects the scene orientation the NV12 conversion expects. The legacy
+    /// double-render path uses the inverted capture projection and must not
+    /// flip; the single-render path renders normally and flips the readback.
+    void setFlipV(bool flip) { m_flipV = flip; }
+
+    /// Renders `node` into the capture FBO and restores the previous FBO and
+    /// viewport. `useCustomProjection` installs the inverted-Y projection used
+    /// by the legacy double-render path; the single-render path passes false
+    /// and relies on the conversion shader's v-flip instead.
+    void renderToFbo(cocos2d::CCNode* node, bool useCustomProjection,
+                     DurationHistogram* renderTiming = nullptr) {
+        if (!node) return;
+
         glViewport(0, 0, m_width, m_height);
         glGetIntegerv(GL_FRAMEBUFFER_BINDING, &m_oldFBO);
         glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
 
         auto renderBegin = renderTiming ? Clock::now() : Clock::time_point{};
         auto director = cocos2d::CCDirector::sharedDirector();
-        director->setProjection(cocos2d::kCCDirectorProjectionCustom);
+        if (useCustomProjection) {
+            director->setProjection(cocos2d::kCCDirectorProjectionCustom);
+        }
         node->visit();
-        director->setProjection(cocos2d::kCCDirectorProjection2D);
+        if (useCustomProjection) {
+            director->setProjection(cocos2d::kCCDirectorProjection2D);
+        }
         if (renderTiming) renderTiming->record(Clock::now() - renderBegin);
 
+        glBindFramebuffer(GL_FRAMEBUFFER, m_oldFBO);
+        director->setViewport();
+    }
+
+    /// NV12-converts the scene texture and starts an asynchronous readback into
+    /// `slot`. The fence is polled with zero timeout on a later tick so the game
+    /// thread never waits for the GPU. Restores every piece of GL state it
+    /// touches.
+    void issuePbo(int slot, uint64_t generation,
+                  DurationHistogram* readbackTiming = nullptr) {
+        if (slot < 0 || slot >= static_cast<int>(kPboCount)) return;
+
+        auto& pbo = m_pbo[static_cast<size_t>(slot)];
         GLint oldPbo = 0;
         glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &oldPbo);
+        GLint oldFbo = 0;
+        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &oldFbo);
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
         auto readbackBegin = readbackTiming ? Clock::now() : Clock::time_point{};
         // Convert first, then issue both plane readbacks into the slot's
@@ -482,13 +513,99 @@ public:
         }
         if (readbackTiming) readbackTiming->record(Clock::now() - readbackBegin);
         glBindBuffer(GL_PIXEL_PACK_BUFFER, oldPbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, oldFbo);
+        cocos2d::CCDirector::sharedDirector()->setViewport();
 
         pbo.pending = true;
         pbo.generation = generation;
         pbo.sequence = ++m_pboSequence;
+    }
 
-        glBindFramebuffer(GL_FRAMEBUFFER, m_oldFBO);
-        director->setViewport();
+    /// Presents the last rendered scene texture to the framebuffer that is
+    /// currently bound. In the visit hook that is the screen/default FBO that
+    /// was bound before the capture FBO; using the live binding instead of a
+    /// hard-coded 0 keeps Wine wrapper FBOs working. A passthrough fullscreen
+    /// triangle maps the texture bottom-up, so the screen is upright. Saves and
+    /// restores every piece of state the rest of the scene depends on.
+    void present() {
+        if (!presentReady()) return;
+
+        GLint oldProgram = 0;
+        glGetIntegerv(GL_CURRENT_PROGRAM, &oldProgram);
+        GLint oldVao = 0;
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &oldVao);
+        GLint oldArrayBuffer = 0;
+        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &oldArrayBuffer);
+        GLint oldActiveTexture = 0;
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &oldActiveTexture);
+        glActiveTexture(GL_TEXTURE0);
+        GLint oldTexture0 = 0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &oldTexture0);
+        std::array<GLint, 4> oldViewport{};
+        glGetIntegerv(GL_VIEWPORT, oldViewport.data());
+        std::array<GLboolean, 4> oldColorMask{};
+        glGetBooleanv(GL_COLOR_WRITEMASK, oldColorMask.data());
+        GLboolean oldDepthMask = GL_TRUE;
+        glGetBooleanv(GL_DEPTH_WRITEMASK, &oldDepthMask);
+
+        const bool blendEnabled = glIsEnabled(GL_BLEND) != 0;
+        const bool depthEnabled = glIsEnabled(GL_DEPTH_TEST) != 0;
+        const bool stencilEnabled = glIsEnabled(GL_STENCIL_TEST) != 0;
+        const bool scissorEnabled = glIsEnabled(GL_SCISSOR_TEST) != 0;
+        const bool ditherEnabled = glIsEnabled(GL_DITHER) != 0;
+        const bool cullEnabled = glIsEnabled(GL_CULL_FACE) != 0;
+        GLint oldCullMode = GL_BACK;
+        glGetIntegerv(GL_CULL_FACE_MODE, &oldCullMode);
+        GLint oldBlendSrcRGB = GL_ONE;
+        GLint oldBlendDstRGB = GL_ZERO;
+        GLint oldBlendSrcAlpha = GL_ONE;
+        GLint oldBlendDstAlpha = GL_ZERO;
+        GLint oldBlendEquationRGB = GL_FUNC_ADD;
+        GLint oldBlendEquationAlpha = GL_FUNC_ADD;
+        if (blendEnabled) {
+            glGetIntegerv(GL_BLEND_SRC_RGB, &oldBlendSrcRGB);
+            glGetIntegerv(GL_BLEND_DST_RGB, &oldBlendDstRGB);
+            glGetIntegerv(GL_BLEND_SRC_ALPHA, &oldBlendSrcAlpha);
+            glGetIntegerv(GL_BLEND_DST_ALPHA, &oldBlendDstAlpha);
+            glGetIntegerv(GL_BLEND_EQUATION_RGB, &oldBlendEquationRGB);
+            glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &oldBlendEquationAlpha);
+        }
+
+        glDisable(GL_BLEND);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_STENCIL_TEST);
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_DITHER);
+        glDisable(GL_CULL_FACE);
+        glDepthMask(GL_FALSE);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+
+        glBindTexture(GL_TEXTURE_2D, m_texture);
+        glUseProgram(m_presentProgram);
+        if (m_presentSceneLocation >= 0) glUniform1i(m_presentSceneLocation, 0);
+        glBindVertexArray(m_quadVao);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+
+        glBindVertexArray(oldVao);
+        glBindBuffer(GL_ARRAY_BUFFER, oldArrayBuffer);
+        glUseProgram(oldProgram);
+        glBindTexture(GL_TEXTURE_2D, oldTexture0);
+        glActiveTexture(oldActiveTexture);
+        glViewport(oldViewport[0], oldViewport[1], oldViewport[2], oldViewport[3]);
+        glColorMask(oldColorMask[0], oldColorMask[1], oldColorMask[2], oldColorMask[3]);
+        glDepthMask(oldDepthMask);
+        glCullFace(oldCullMode);
+        if (blendEnabled) {
+            glEnable(GL_BLEND);
+            glBlendFuncSeparate(oldBlendSrcRGB, oldBlendDstRGB,
+                                oldBlendSrcAlpha, oldBlendDstAlpha);
+            glBlendEquationSeparate(oldBlendEquationRGB, oldBlendEquationAlpha);
+        }
+        if (depthEnabled) glEnable(GL_DEPTH_TEST);
+        if (stencilEnabled) glEnable(GL_STENCIL_TEST);
+        if (scissorEnabled) glEnable(GL_SCISSOR_TEST);
+        if (ditherEnabled) glEnable(GL_DITHER);
+        if (cullEnabled) glEnable(GL_CULL_FACE);
     }
 
     /// Returns the index of the oldest completed frame for `generation`, or -1.
@@ -712,11 +829,13 @@ private:
         GLuint vertexShader = 0;
         GLuint yFragmentShader = 0;
         GLuint uvFragmentShader = 0;
+        GLuint presentFragmentShader = 0;
         std::string failure;
         auto fail = [&](std::string const& reason) {
             if (vertexShader) glDeleteShader(vertexShader);
             if (yFragmentShader) glDeleteShader(yFragmentShader);
             if (uvFragmentShader) glDeleteShader(uvFragmentShader);
+            if (presentFragmentShader) glDeleteShader(presentFragmentShader);
             destroyNv12Resources();
             restoreState();
             error = reason;
@@ -771,12 +890,18 @@ void main() {
 }
 )";
         // BT.601 limited: Y = 16/255 + 0.25679R + 0.50413G + 0.09790B.
+        // u_flipV is 1 on the single-render path: the scene is rendered with
+        // the normal projection, so glReadPixels' bottom-up rows need a
+        // vertical flip to put the scene top in video row 0. The legacy path
+        // renders with the inverted capture projection and leaves it at 0.
         static constexpr const char* kYFragmentShader = R"(
 #version 120
 varying vec2 v_uv;
 uniform sampler2D u_scene;
+uniform float u_flipV;
 void main() {
-    vec3 rgb = texture2D(u_scene, v_uv).rgb;
+    vec2 uv = vec2(v_uv.x, mix(v_uv.y, 1.0 - v_uv.y, u_flipV));
+    vec3 rgb = texture2D(u_scene, uv).rgb;
     float y = 0.0627451 + 0.25679 * rgb.r + 0.50413 * rgb.g + 0.09790 * rgb.b;
     gl_FragColor = vec4(y, y, y, 1.0);
 }
@@ -786,22 +911,37 @@ void main() {
         // Cb = 128/255 - 0.14822R - 0.29099G + 0.43921B,
         // Cr = 128/255 + 0.43921R - 0.36779G - 0.07137B.
         // Cb goes to R and Cr to G so GL_RG readback yields NV12's
-        // interleaved Cb,Cr byte pairs directly.
+        // interleaved Cb,Cr byte pairs directly. The 2x2 offsets are
+        // symmetric, so they stay correct after the v-flip.
         static constexpr const char* kUvFragmentShader = R"(
 #version 120
 varying vec2 v_uv;
 uniform vec2 u_texelSize;
 uniform sampler2D u_scene;
+uniform float u_flipV;
 void main() {
+    vec2 uv = vec2(v_uv.x, mix(v_uv.y, 1.0 - v_uv.y, u_flipV));
     vec2 halfTexel = u_texelSize * 0.5;
-    vec3 c0 = texture2D(u_scene, v_uv + vec2(-halfTexel.x, -halfTexel.y)).rgb;
-    vec3 c1 = texture2D(u_scene, v_uv + vec2( halfTexel.x, -halfTexel.y)).rgb;
-    vec3 c2 = texture2D(u_scene, v_uv + vec2(-halfTexel.x,  halfTexel.y)).rgb;
-    vec3 c3 = texture2D(u_scene, v_uv + vec2( halfTexel.x,  halfTexel.y)).rgb;
+    vec3 c0 = texture2D(u_scene, uv + vec2(-halfTexel.x, -halfTexel.y)).rgb;
+    vec3 c1 = texture2D(u_scene, uv + vec2( halfTexel.x, -halfTexel.y)).rgb;
+    vec3 c2 = texture2D(u_scene, uv + vec2(-halfTexel.x,  halfTexel.y)).rgb;
+    vec3 c3 = texture2D(u_scene, uv + vec2( halfTexel.x,  halfTexel.y)).rgb;
     vec3 rgb = (c0 + c1 + c2 + c3) * 0.25;
     float cb = 0.5019608 - 0.14822 * rgb.r - 0.29099 * rgb.g + 0.43921 * rgb.b;
     float cr = 0.5019608 + 0.43921 * rgb.r - 0.36779 * rgb.g - 0.07137 * rgb.b;
     gl_FragColor = vec4(cb, cr, 0.0, 1.0);
+}
+)";
+        // Single-render present pass: a passthrough of the scene texture. The
+        // natural quad mapping (v=0 at the screen bottom) shows the FBO upright
+        // because the scene was rendered with the normal projection.
+        static constexpr const char* kPresentFragmentShader = R"(
+#version 120
+varying vec2 v_uv;
+uniform sampler2D u_scene;
+void main() {
+    vec3 rgb = texture2D(u_scene, v_uv).rgb;
+    gl_FragColor = vec4(rgb, 1.0);
 }
 )";
 
@@ -875,6 +1015,40 @@ void main() {
         if (!linkProgram(vertexShader, uvFragmentShader, m_uvProgram, "UV")) {
             return fail(failure);
         }
+
+        // Present is only used by the single-render path. A failure here must
+        // not fail the session: leave m_presentProgram at zero so start() can
+        // fall back to the legacy double-render path.
+        if (compileShader(GL_FRAGMENT_SHADER, kPresentFragmentShader, presentFragmentShader,
+                          "present")) {
+            if (linkProgram(vertexShader, presentFragmentShader, m_presentProgram, "present")) {
+                glUseProgram(m_presentProgram);
+                m_presentSceneLocation = glGetUniformLocation(m_presentProgram, "u_scene");
+                if (m_presentSceneLocation >= 0) glUniform1i(m_presentSceneLocation, 0);
+            } else {
+                geode::log::warn(
+                    "Single-render present setup failed ({}); using the double-render path",
+                    failure);
+                if (m_presentProgram) {
+                    glDeleteProgram(m_presentProgram);
+                    m_presentProgram = 0;
+                }
+                m_presentSceneLocation = -1;
+                failure.clear();
+            }
+            glDeleteShader(presentFragmentShader);
+            presentFragmentShader = 0;
+        } else {
+            if (presentFragmentShader) {
+                glDeleteShader(presentFragmentShader);
+                presentFragmentShader = 0;
+            }
+            geode::log::warn(
+                "Single-render present shader failed ({}); using the double-render path",
+                failure);
+            failure.clear();
+        }
+
         glDeleteShader(vertexShader);
         vertexShader = 0;
         glDeleteShader(uvFragmentShader);
@@ -896,6 +1070,8 @@ void main() {
         glUseProgram(m_yProgram);
         m_ySceneLocation = glGetUniformLocation(m_yProgram, "u_scene");
         if (m_ySceneLocation >= 0) glUniform1i(m_ySceneLocation, 0);
+        m_yFlipVLocation = glGetUniformLocation(m_yProgram, "u_flipV");
+        if (m_yFlipVLocation >= 0) glUniform1f(m_yFlipVLocation, 0.f);
         glUseProgram(m_uvProgram);
         m_uvSceneLocation = glGetUniformLocation(m_uvProgram, "u_scene");
         if (m_uvSceneLocation >= 0) glUniform1i(m_uvSceneLocation, 0);
@@ -905,6 +1081,8 @@ void main() {
                         1.f / static_cast<float>(m_width),
                         1.f / static_cast<float>(m_height));
         }
+        m_uvFlipVLocation = glGetUniformLocation(m_uvProgram, "u_flipV");
+        if (m_uvFlipVLocation >= 0) glUniform1f(m_uvFlipVLocation, 0.f);
 
         GLenum glError = glGetError();
         if (glError != GL_NO_ERROR) {
@@ -921,6 +1099,7 @@ void main() {
     void destroyNv12Resources() {
         if (m_yProgram) glDeleteProgram(m_yProgram);
         if (m_uvProgram) glDeleteProgram(m_uvProgram);
+        if (m_presentProgram) glDeleteProgram(m_presentProgram);
         if (m_quadVao) glDeleteVertexArrays(1, &m_quadVao);
         if (m_quadVbo) glDeleteBuffers(1, &m_quadVbo);
         if (m_yTexture) glDeleteTextures(1, &m_yTexture);
@@ -929,6 +1108,7 @@ void main() {
         if (m_uvFbo) glDeleteFramebuffers(1, &m_uvFbo);
         m_yProgram = 0;
         m_uvProgram = 0;
+        m_presentProgram = 0;
         m_quadVao = 0;
         m_quadVbo = 0;
         m_yTexture = 0;
@@ -938,6 +1118,9 @@ void main() {
         m_ySceneLocation = -1;
         m_uvSceneLocation = -1;
         m_uvTexelSizeLocation = -1;
+        m_yFlipVLocation = -1;
+        m_uvFlipVLocation = -1;
+        m_presentSceneLocation = -1;
     }
 
     /// Runs both conversion passes over the scene texture. Entered with the
@@ -984,6 +1167,7 @@ void main() {
         glViewport(0, 0, m_width, m_height);
         glUseProgram(m_yProgram);
         if (m_ySceneLocation >= 0) glUniform1i(m_ySceneLocation, 0);
+        if (m_yFlipVLocation >= 0) glUniform1f(m_yFlipVLocation, m_flipV ? 1.f : 0.f);
         glDrawArrays(GL_TRIANGLES, 0, 3);
 
         glBindFramebuffer(GL_FRAMEBUFFER, m_uvFbo);
@@ -995,6 +1179,7 @@ void main() {
                         1.f / static_cast<float>(m_width),
                         1.f / static_cast<float>(m_height));
         }
+        if (m_uvFlipVLocation >= 0) glUniform1f(m_uvFlipVLocation, m_flipV ? 1.f : 0.f);
         glDrawArrays(GL_TRIANGLES, 0, 3);
 
         glUseProgram(oldProgram);
@@ -1022,11 +1207,18 @@ void main() {
     GLuint m_uvFbo = 0;
     GLuint m_yProgram = 0;
     GLuint m_uvProgram = 0;
+    GLuint m_presentProgram = 0;
     GLuint m_quadVao = 0;
     GLuint m_quadVbo = 0;
     GLint m_ySceneLocation = -1;
     GLint m_uvSceneLocation = -1;
     GLint m_uvTexelSizeLocation = -1;
+    GLint m_yFlipVLocation = -1;
+    GLint m_uvFlipVLocation = -1;
+    GLint m_presentSceneLocation = -1;
+    // Single-render conversion flip. False for the legacy inverted-projection
+    // path; true when the scene is rendered with the normal projection.
+    bool m_flipV = false;
     GLuint m_fbo = 0;
     GLuint m_texture = 0;
     GLint m_oldFBO = 0;
@@ -1084,8 +1276,33 @@ bool Recorder::hidePreview() const {
     return session ? session->settings.hidePreview : false;
 }
 
+bool Recorder::singleRender() const {
+    auto session = m_session;
+    return session ? session->settings.singleRender : false;
+}
+
+bool Recorder::previewAtCaptureRate() const {
+    auto session = m_session;
+    return session ? session->settings.previewAtCaptureRate : false;
+}
+
 bool Recorder::isCapturing() const {
     return m_capturing;
+}
+
+void Recorder::requestCapture() {
+    if (!isRecording()) return;
+    if (m_capturePending < kMaxPendingCaptureTicks) ++m_capturePending;
+}
+
+uint32_t Recorder::consumeCaptureRequests() {
+    const uint32_t pending = m_capturePending;
+    m_capturePending = 0;
+    return pending;
+}
+
+bool Recorder::hasRenderedFrame() const {
+    return m_fboRendered;
 }
 
 bool Recorder::hasPendingRecording() const {
@@ -1726,6 +1943,9 @@ bool Recorder::start(RecorderSettings settings, std::string& error) {
     const auto setupBegin = Clock::now();
 
     m_session = session;
+    m_capturePending = 0;
+    m_deferredDuplicateFrames = 0;
+    m_fboRendered = false;
     m_renderTexture = std::make_unique<RenderTexture>(
         session->settings.width, session->settings.height);
     std::string setupError;
@@ -1744,14 +1964,31 @@ bool Recorder::start(RecorderSettings settings, std::string& error) {
         return false;
     }
 
+    // The present pass is only needed by single-render. If it failed to set
+    // up, keep the session alive on the legacy double-render path. The
+    // conversion orientation follows whichever path is active.
+    if (session->settings.singleRender && !m_renderTexture->presentReady()) {
+        geode::log::warn(
+            "Single-render present unavailable; falling back to the double-render path");
+        session->settings.singleRender = false;
+    }
+    m_renderTexture->setFlipV(session->settings.singleRender);
+
     const auto frameSize = protocol::frameBytes(
         session->settings.width, session->settings.height);
     session->queue.reset(session->settings.queueDepth, frameSize);
 
     auto director = cocos2d::CCDirector::sharedDirector();
-    m_oldProjectionDelegate = director->m_pProjectionDelegate;
-    m_newProjectionDelegate = new ProjectionDelegate();
-    director->m_pProjectionDelegate = m_newProjectionDelegate;
+    if (!session->settings.singleRender) {
+        // Legacy path: the capture projection is inverted and the conversion
+        // shader leaves the orientation alone.
+        m_oldProjectionDelegate = director->m_pProjectionDelegate;
+        m_newProjectionDelegate = new ProjectionDelegate();
+        director->m_pProjectionDelegate = m_newProjectionDelegate;
+    } else {
+        m_oldProjectionDelegate = nullptr;
+        m_newProjectionDelegate = nullptr;
+    }
     session->startupSetupMs = elapsedMs(setupBegin);
 
     geode::log::info(
@@ -1804,14 +2041,18 @@ void Recorder::teardownCapture(bool flushPending) {
         m_renderTexture.reset();
     }
 
+    m_capturePending = 0;
+    m_deferredDuplicateFrames = 0;
+    m_fboRendered = false;
+
     auto director = cocos2d::CCDirector::sharedDirector();
     if (m_newProjectionDelegate && director->m_pProjectionDelegate == m_newProjectionDelegate) {
         director->m_pProjectionDelegate = m_oldProjectionDelegate;
         delete m_newProjectionDelegate;
+        director->setProjection(cocos2d::kCCDirectorProjection2D);
     }
     m_newProjectionDelegate = nullptr;
     m_oldProjectionDelegate = nullptr;
-    director->setProjection(cocos2d::kCCDirectorProjection2D);
 }
 
 void Recorder::flushPendingFrames() {
@@ -1854,6 +2095,7 @@ void Recorder::flushPendingFrames() {
                     expectedFirstFrame, elapsedMs(session->startBegin),
                     std::memory_order_relaxed);
             }
+            flushDeferredDuplicates(*session);
         } else {
             session->queue.release(slot);
         }
@@ -1946,6 +2188,12 @@ void Recorder::finishSessionState(std::shared_ptr<Session> const& session) {
 void Recorder::discardFrames() {
     auto session = m_session;
     if (!session || !isRecording()) return;
+    // Drop capture ticks requested before the reset so the first post-reset
+    // frame follows the reset timing, and forget the previous attempt's FBO
+    // so capture-rate preview renders the reset state instead of holding it.
+    m_capturePending = 0;
+    m_deferredDuplicateFrames = 0;
+    m_fboRendered = false;
     // One generation is shared by both streams. The video worker sends it in
     // the reset frame payload; the audio worker sends it on the PCM socket.
     const uint32_t generation = session->audioGeneration.fetch_add(1) + 1u;
@@ -1954,6 +2202,88 @@ void Recorder::discardFrames() {
     session->queue.requestDiscard();
     session->audio.clear();
     session->captured.store(0, std::memory_order_release);
+}
+
+bool Recorder::harvestCompletedFrame(Session& session) {
+    const bool timing = session.timingEnabled;
+    const uint64_t generation = session.queue.generation();
+    bool queued = false;
+
+    // Before starting a new readback, harvest the oldest completed one.
+    // Zero timeout: a frame that is not ready becomes a duplicate marker,
+    // exactly like a full queue. (A 3 ms bounded
+    // wait was tried in the Step 2.6 follow-up and changed nothing —
+    // 170 vs 174 not-ready polls at 4K — because the stalls are
+    // multi-tick GPU backlogs, not short fence overruns; reverted.)
+    const int ready = m_renderTexture->pollPbo(generation, std::chrono::nanoseconds{0});
+    ++session.pboPolls;
+    if (ready >= 0) {
+        ++session.pboReady;
+        size_t slot = FrameQueue::kDuplicate;
+        uint64_t slotGeneration = 0;
+        const auto reserveBegin = timing ? Clock::now() : Clock::time_point{};
+        const bool reserved = session.queue.reserve(slot, slotGeneration);
+        if (timing) session.reserve.record(Clock::now() - reserveBegin);
+        if (!reserved) {
+            m_renderTexture->dropPbo(ready);
+            return false;
+        }
+
+        if (slot == FrameQueue::kDuplicate) {
+            // reserve() queued the duplicate marker because the queue is full.
+            m_renderTexture->dropPbo(ready);
+            session.duplicated.fetch_add(1, std::memory_order_relaxed);
+            queued = true;
+        } else {
+            const auto copyBegin = timing ? Clock::now() : Clock::time_point{};
+            const bool copied = m_renderTexture->copyPbo(
+                ready, session.queue.data(slot), session.queue.size(),
+                timing ? &session.pboCopy : nullptr);
+            if (copied) {
+                ++session.pboCopies;
+                const auto publishBegin = timing ? Clock::now() : Clock::time_point{};
+                session.queue.publish(slot, slotGeneration);
+                if (timing) session.publish.record(Clock::now() - publishBegin);
+                session.captured.fetch_add(1, std::memory_order_relaxed);
+                if (timing) {
+                    double expectedFirstFrame = -1.0;
+                    session.firstFrameMs.compare_exchange_strong(
+                        expectedFirstFrame, elapsedMs(session.startBegin),
+                        std::memory_order_relaxed);
+                }
+                queued = true;
+            } else {
+                ++session.pboCopyFailures;
+                session.queue.release(slot);
+            }
+        }
+    } else if (session.queue.hasLastFrame()) {
+        ++session.pboNotReady;
+        // The previous readback is still in flight; keep output paced with
+        // the worker's retained last frame instead of blocking the game.
+        session.queue.publishDuplicate();
+        session.duplicated.fetch_add(1, std::memory_order_relaxed);
+        queued = true;
+    } else {
+        ++session.pboNotReady;
+    }
+    if (queued) flushDeferredDuplicates(session);
+    return queued;
+}
+
+void Recorder::publishDuplicateFrames(Session& session, uint32_t count) {
+    if (count == 0) return;
+    for (uint32_t i = 0; i < count; ++i) {
+        session.queue.publishDuplicate();
+    }
+    session.duplicated.fetch_add(count, std::memory_order_relaxed);
+}
+
+void Recorder::flushDeferredDuplicates(Session& session) {
+    if (m_deferredDuplicateFrames == 0) return;
+    const uint32_t count = m_deferredDuplicateFrames;
+    m_deferredDuplicateFrames = 0;
+    publishDuplicateFrames(session, count);
 }
 
 void Recorder::captureFrame(cocos2d::CCNode* node) {
@@ -1977,76 +2307,18 @@ void Recorder::captureFrame(cocos2d::CCNode* node) {
         }
     };
 
-    auto markCaptured = [&] {
-        session->captured.fetch_add(1, std::memory_order_relaxed);
-        if (timing) {
-            double expectedFirstFrame = -1.0;
-            session->firstFrameMs.compare_exchange_strong(
-                expectedFirstFrame, elapsedMs(session->startBegin),
-                std::memory_order_relaxed);
-        }
-    };
-
-    const uint64_t generation = session->queue.generation();
-
-    // Before starting a new readback, harvest the oldest completed one.
-    // Zero timeout: a frame that is not ready becomes a duplicate marker,
-    // exactly like a full queue. (A 3 ms bounded
-    // wait was tried in the Step 2.6 follow-up and changed nothing —
-    // 170 vs 174 not-ready polls at 4K — because the stalls are
-    // multi-tick GPU backlogs, not short fence overruns; reverted.)
-    const int ready = m_renderTexture->pollPbo(generation, std::chrono::nanoseconds{0});
-    ++session->pboPolls;
-    if (ready >= 0) {
-        ++session->pboReady;
-        size_t slot = FrameQueue::kDuplicate;
-        uint64_t slotGeneration = 0;
-        const auto reserveBegin = timing ? Clock::now() : Clock::time_point{};
-        const bool reserved = session->queue.reserve(slot, slotGeneration);
-        if (timing) session->reserve.record(Clock::now() - reserveBegin);
-        if (!reserved) {
-            m_renderTexture->dropPbo(ready);
-            return;
-        }
-
-        if (slot == FrameQueue::kDuplicate) {
-            // reserve() queued the duplicate marker because the queue is full.
-            m_renderTexture->dropPbo(ready);
-            session->duplicated.fetch_add(1, std::memory_order_relaxed);
-        } else {
-            const auto copyBegin = timing ? Clock::now() : Clock::time_point{};
-            const bool copied = m_renderTexture->copyPbo(
-                ready, session->queue.data(slot), session->queue.size(),
-                timing ? &session->pboCopy : nullptr);
-            if (copied) {
-                ++session->pboCopies;
-                const auto publishBegin = timing ? Clock::now() : Clock::time_point{};
-                session->queue.publish(slot, slotGeneration);
-                if (timing) session->publish.record(Clock::now() - publishBegin);
-                markCaptured();
-            } else {
-                ++session->pboCopyFailures;
-                session->queue.release(slot);
-            }
-        }
-    } else if (session->queue.hasLastFrame()) {
-        ++session->pboNotReady;
-        // The previous readback is still in flight; keep output paced with
-        // the worker's retained last frame instead of blocking the game.
-        session->queue.publishDuplicate();
-        session->duplicated.fetch_add(1, std::memory_order_relaxed);
-    } else {
-        ++session->pboNotReady;
-    }
+    harvestCompletedFrame(*session);
 
     const int pbo = m_renderTexture->acquirePbo();
     if (pbo >= 0 && node) {
         ++session->pboIssues;
         // Capture the current picture into the next pack buffer. The fence
         // is checked on a later tick, so nothing here waits for the GPU.
-        m_renderTexture->renderAndIssuePbo(
-            node, pbo, session->queue.generation(),
-            timing ? &session->render : nullptr,
+        // The legacy path renders with the inverted capture projection.
+        m_renderTexture->renderToFbo(
+            node, true, timing ? &session->render : nullptr);
+        m_renderTexture->issuePbo(
+            pbo, session->queue.generation(),
             timing ? &session->readback : nullptr);
         alignAudio();
     } else if (pbo < 0) {
@@ -2054,6 +2326,86 @@ void Recorder::captureFrame(cocos2d::CCNode* node) {
     }
 
     if (timing) session->frameTotal.record(Clock::now() - frameBegin);
+}
+
+void Recorder::renderSingleFrame(cocos2d::CCNode* node, uint32_t captureTicks) {
+    auto session = m_session;
+    if (!session || !m_renderTexture || !isRecording() || !node) return;
+
+    const bool timing = session->timingEnabled;
+    const auto frameBegin = timing ? Clock::now() : Clock::time_point{};
+
+    auto alignAudio = [&] {
+        if (!session->audioGateOpen.exchange(true, std::memory_order_acq_rel)) {
+            session->audio.clear();
+            geode::log::debug("Audio aligned to frame 0 at sample {}",
+                              session->audio.producedFrames());
+        }
+    };
+
+    if (captureTicks > 0) {
+        // Harvest the previous readback before issuing the new one, matching
+        // the legacy path's one-tick latency.
+        const bool queued = harvestCompletedFrame(*session);
+
+        const int pbo = m_renderTexture->acquirePbo();
+        if (pbo >= 0) {
+            ++session->pboIssues;
+            {
+                // The nested node->visit() must fall through to the vanilla
+                // visit, and the shader-layer hook must not apply the legacy
+                // capture flip on this path.
+                ScopedCaptureFlag capturing(m_capturing);
+                m_renderTexture->renderToFbo(
+                    node, false, timing ? &session->render : nullptr);
+            }
+            m_renderTexture->issuePbo(
+                pbo, session->queue.generation(),
+                timing ? &session->readback : nullptr);
+            m_fboRendered = true;
+            alignAudio();
+        } else {
+            ++session->pboNoFree;
+            // The PBO ring is full. A visible preview still needs a new
+            // render or the screen would freeze; with hide-preview there is
+            // nothing to present, so skip the render like the legacy path.
+            if (!hidePreview()) {
+                ScopedCaptureFlag capturing(m_capturing);
+                m_renderTexture->renderToFbo(
+                    node, false, timing ? &session->render : nullptr);
+                m_fboRendered = true;
+            }
+        }
+
+        // A laggy display frame can cover several simulation capture ticks
+        // (Force TPS runs 240 Hz substeps between visits). This visit rendered
+        // and will read back one frame; fill the remaining output ticks with
+        // duplicate markers so the video timeline keeps real-time duration and
+        // does not speed up. Defer only if no frame exists to duplicate yet.
+        if (captureTicks > 1) {
+            const uint32_t extras = captureTicks - 1;
+            if (queued || session->queue.hasLastFrame()) {
+                publishDuplicateFrames(*session, extras);
+            } else {
+                m_deferredDuplicateFrames = std::min(
+                    kMaxPendingCaptureTicks, m_deferredDuplicateFrames + extras);
+            }
+        }
+    } else {
+        // Display-rate preview: render the scene every display frame even
+        // when no capture is due. No capture logic runs.
+        ScopedCaptureFlag capturing(m_capturing);
+        m_renderTexture->renderToFbo(
+            node, false, timing ? &session->render : nullptr);
+        m_fboRendered = true;
+    }
+
+    if (timing) session->frameTotal.record(Clock::now() - frameBegin);
+}
+
+void Recorder::presentSingleFrame() {
+    if (!m_renderTexture || !isRecording() || !m_fboRendered) return;
+    m_renderTexture->present();
 }
 
 } // namespace vaapi_recorder

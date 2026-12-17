@@ -4,7 +4,7 @@ Concise design notes: goals, key decisions, status, and risks. For the wire prot
 
 ## Status
 
-**v0.10.1 / protocol v11 (4K60 Tier 1 + Tier 2 closed 2026-12-14; Step 2.5 quality gate passed at 60.37 dB, Step 2.6 closed with documented gate revision).** v0.10.1 discards the previous attempt on a manual level restart (pause-menu Restart / the `R` shortcut), like a death respawn. Helper commit semantics/watchdog, async session start, PBO async readback, Phase 1 portable paths/packaging, and Phase 2 capture-state ownership are complete. Audio-first capture, RAM buffering, discard/abort controls, AV1 VAAPI encoding, and auto-stop modes are in place. A deterministic in-game playtest harness covers the main matrix; manual visual/audio feel checks still matter.
+**v0.11.0 / protocol v11 (4K60 Tier 1 + Tier 2 closed 2026-12-14; Step 2.5 quality gate passed at 60.37 dB, Step 2.6 closed with documented gate revision).** v0.11.0 adds opt-in single-render capture and preview-at-capture-rate; the legacy double-render path remains the default. v0.10.1 discards the previous attempt on a manual level restart (pause-menu Restart / the `R` shortcut), like a death respawn. Helper commit semantics/watchdog, async session start, PBO async readback, Phase 1 portable paths/packaging, and Phase 2 capture-state ownership are complete. Audio-first capture, RAM buffering, discard/abort controls, AV1 VAAPI encoding, and auto-stop modes are in place. A deterministic in-game playtest harness covers the main matrix; manual visual/audio feel checks still matter.
 
 ## Goal
 

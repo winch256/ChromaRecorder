@@ -5,7 +5,7 @@
   },
   "id": "wing.vaapi-recorder",
   "name": "VAAPI Recorder",
-  "version": "v0.10.1",
+  "version": "v0.11.0",
   "developer": "wing",
   "description": "Records Geometry Dash on Wine with a native AV1 VAAPI helper and optional FMOD audio capture.",
   "tags": ["utility", "offline"],
@@ -80,7 +80,7 @@
     "hide-preview": {
       "type": "bool",
       "name": "Hide Game Preview While Capturing",
-      "description": "Avoids double-rendering during FBO capture.",
+      "description": "Hides the game while recording. On the single-render path this skips the on-screen present on capture ticks and non-capture scene renders, but it still renders every capture tick for video and is no longer a performance setting at the capture rate.",
       "default": false
     },
     "advanced-title": {
@@ -97,6 +97,18 @@
       "control": {
         "slider": true
       }
+    },
+    "single-render": {
+      "type": "bool",
+      "name": "Single-Render Capture (experimental)",
+      "description": "Renders the game layer once per display frame into the capture buffer, presents that same render, and reads it back for video. Avoids the second full scene render while recording. Takes effect on the next recording. If the present pass cannot be initialized, playback falls back to the older double-render path for that session.",
+      "default": false
+    },
+    "preview-at-capture-rate": {
+      "type": "bool",
+      "name": "Preview at Capture Rate (experimental)",
+      "description": "Only has an effect with Single-Render Capture on. Re-renders the game layer only on capture frames and repeats the last rendered frame between them, matching the capture FPS and reducing GPU load on displays above the capture FPS. Lowers preview smoothness and adds up to one capture frame of input latency; UI outside the level still updates at display rate. Displays whose refresh rate is not a multiple of the capture FPS (such as 144 Hz at 60 fps) will judder. Off by default.",
+      "default": false
     },
     "debug-timing": {
       "type": "bool",

@@ -1,6 +1,6 @@
 # Single-render capture (Phase 3b) — implementation plan
 
-Status: proposed, not started
+Status: implemented and validated; remains opt-in (default off)
 Date: 2026-12-16
 Base: `87177f9` (v0.10.1, protocol v11)
 Origin: Phase 3b in `docs/ROADMAP.md` at `4da0cd9`, deferred 2026-12-06
@@ -286,6 +286,18 @@ In `RenderTexture`:
   measurable, adjust the gate/tick mapping; do not silently accept it.
 - `preview-at-capture-rate` does not change which ticks are captured or the
   output FPS; it only repeats the last FBO on non-capture display frames.
+- **Measured (2026-12-16):** the post-update shift is real at sub-frame level,
+  but it is one simulation tick, not a full mux shift. Cross-correlating
+  background motion in `flat-audio` (legacy) vs a single-render A/B shows the
+  single-render visual content ahead by about 0.2–0.35 output frames
+  (~3–6 ms), consistent with one 240 Hz Force-TPS substep (~4.2 ms) or one
+  ~180 Hz display update with Force TPS off. In repeated runs the completion
+  sound onset stayed at the same audio sample (`6.415306 s`, frame 384.918)
+  in both paths, so the audio gate did not systematically move by a matching
+  tick. The isolated 512-sample audio-block variance seen once is async audio
+  callback jitter, not repeatable path behavior. No gate change was made; the
+  single-render path now captures the post-update state (removing the legacy
+  pre-update tick lag), and 4K manual A/B sync remains clean.
 
 ## Implementation steps
 

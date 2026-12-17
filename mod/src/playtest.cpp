@@ -513,6 +513,8 @@ bool parseJob(std::string const& text, Job& job, std::string& error) {
     job.overrides.autoStopOnMusic = jsonBool(record, "autoStopOnMusic", false);
     job.overrides.forceTps = jsonBool(record, "forceTps", false);
     job.overrides.hidePreview = jsonBool(record, "hidePreview", false);
+    job.overrides.singleRender = jsonBool(record, "singleRender", false);
+    job.overrides.previewAtCaptureRate = jsonBool(record, "previewAtCaptureRate", false);
     job.overrides.tileLayout = jsonString(record, "tiles", "Auto");
 
     auto output = jsonString(record, "output", "");

@@ -266,11 +266,12 @@ background helper launch.
 * Spam the keybind and the **REC** button during Starting, Recording, and
   Finalizing. Confirm there is never a second helper process, a second session
   log line, or an output file from an overlapping session.
-* Change **Output FPS**, **Extra Seconds After Level End**, **Force High TPS**, or
-  **Hide Preview** between two takes. The mod settings UI is not reachable while
-  a take is running, so confirm instead that the next take uses the new values.
-  Mid-take immutability is guaranteed by the session snapshot and needs no
-  separate in-game check.
+* Change **Output FPS**, **Extra Seconds After Level End**, **Force High TPS**,
+  **Hide Preview**, **Single-Render Capture**, or **Preview at Capture Rate**
+  between two takes. The mod settings UI is not reachable while a take is
+  running, so confirm instead that the next take uses the new values. Mid-take
+  immutability is guaranteed by the session snapshot and needs no separate
+  in-game check.
 * Set the output directory to a directory containing spaces and `&`. Record
   and confirm the helper receives the exact path, the file is written there,
   and no shell error appears in the helper log.
@@ -281,7 +282,7 @@ background helper launch.
 ### PBO readback check
 
 * Start a take and confirm the Geode log's `Recording requested`/`Recording started` lines end with `readback PBO async, format NV12`, the `PBO setup:` debug line shows `pboCount=5`, followed later by a `PBO readback: polls ..., ready ..., not-ready ..., issues ..., copies ..., copy failures 0, no free buffer ...` line. The final `Timing` line gains a `pbo copy` p50/p95.
-* Confirm video is upright and matches the preview, including a shader level. The FBO render, projection delegate, and `ShaderLayer` flip are unchanged, so any visual regression is a blocker.
+* Confirm video is upright and matches the preview, including a shader level. Run this with **Single-Render Capture** off (legacy inverted projection + `ShaderLayer` flip) and on (normal projection + NV12 conversion v-flip + present pass); any visual regression is a blocker.
 * Enable **Log Timing Stats** and compare `readback` and `pbo copy`: `readback` should be tens of microseconds (async issue), and the data movement should appear in `pbo copy`.
 
 For performance evidence, enable **Log Timing Stats**, leave **Force TPS**
@@ -293,6 +294,64 @@ the resulting video for orientation and shader/visual regressions.
 * Set **Frame Queue Depth** to 1 and record at 1080p/60. Gameplay must stay responsive, video `dropped` must stay 0 for the live attempt, and audio `dropped` must stay 0 even if video `duplicated` rises.
 * Press stop while the log is still in `Recording`; confirm the last captured frame is not lost (`sent` covers `captured`) and the flush does not hang the game (the bounded wait is 100 ms).
 * Automated coverage: `./scripts/playtest/run.sh --case pbo-readback` and `--case pbo-queue1-audio`.
+
+### Single-render capture and preview-at-capture-rate (Phase 3b)
+
+Both settings are under **Advanced** and default off. `preview-at-capture-rate`
+is ignored when `single-render` is off. Record the display refresh rate and
+output FPS for every run: the 94.2% Hide-Preview baseline corresponds to 60
+scene renders/s, which is the default display-rate mode at 60 Hz, or
+`preview-at-capture-rate` on displays above 60 Hz.
+
+Baseline configuration: v0.10.1 + this change, same bot route, 4K60, **Force
+High TPS** on, queue depth 8, audio on, timing logs on.
+
+1. **Preflight:** `./container/build-all.sh`, `./scripts/install.sh`,
+   `./container/preflight.sh`.
+2. **4K DEGAUSS A/B, display-rate preview:** `single-render` OFF vs ON with the
+   preview visible, same 2926-frame bot route. Compare captured, duplicated,
+   not-ready, no-free, `pbo copy`, `render`, and GPU busy.
+   * At 60 Hz: pass = captured ≥ 93.0% (target ~94%, within ~1 point of the
+     94.2% Hide-Preview result), duplicated ≤ ~7%, no new GL errors.
+   * At >60 Hz: report the result but do not expect 94%; the scene renders at
+     display rate `R` rather than capture rate `F`.
+3. **4K DEGAUSS `preview-at-capture-rate` A/B:** `single-render` ON,
+   `preview-at-capture-rate` OFF vs ON. This is the mode expected to match
+   94.2% on 120/240 Hz displays where the refresh is a multiple of 60. Pass =
+   captured ≥ 93.0%, duplicated ≤ ~7%, no new GL errors.
+4. **4K Power Point:** 100% captured, 0 duplicates, both preview modes.
+5. **1080p regression:** DEGAUSS and a shader-heavy level, preview ON and OFF.
+6. **Visual matrix:** `auto-shader` golden frame (orientation/color), shader
+   levels, camera zoom/shake, pause menu, level-complete screen, UI overlays.
+   The screen must be upright, the video must be upright, and color must be a
+   passthrough (no visible sRGB shift vs the legacy path).
+7. **Playtest matrix:** all 27 current cases, especially `auto-shader`,
+   `pbo-readback`, `pbo-queue1-audio`, `queue-depth-1`, `death-discard`,
+   `manual-restart`, `quit-abort`, `abort-mid-recording`, and `flat-audio`.
+   The playtest harness accepts `record.singleRender` and
+   `record.previewAtCaptureRate` for per-case A/B runs.
+8. **Audio sync:** `flat-audio` plus a manual 4K A/V check. Single-render now
+   captures after the simulation/update hook; verify no audible or measurable
+   tick shift. Keep the audio gate tied to the first issued readback.
+9. **Hide Preview on the new path:** still captures, screen hidden, captured
+   rate matches or beats the old path. It no longer saves a scene render at
+   60 Hz; only the present pass is skipped.
+10. **High-refresh pacing:** if available, 120 Hz and 144 Hz at 60 fps capture.
+    Confirm clean 2× repeats at 120 Hz and document judder at 144 Hz. Check
+    normal play, force-TPS, and speedhack/timewarp tick alignment.
+11. **Display-lag pacing:** induce a laggy section on the single-render path
+    (e.g. a heavyweight level or lowered display refresh) and confirm the saved
+    video does not speed up: extra capture ticks within one display frame must
+    appear as duplicated frames so video/audio duration stays aligned with real
+    elapsed time. Check both preview modes and hide-preview.
+12. **Fallback:** if the present pass fails to initialize, the log shows the
+    warning and the session still records on the legacy path (upright video,
+    preview unaffected).
+
+Stop rule: if the 4K DEGAUSS result is below ~92% captured in the mode matching
+the display (display-rate at 60 Hz, or `preview-at-capture-rate` at >60 Hz), or
+visual/audio regressions appear, leave `single-render` off (the legacy path
+remains the default) and record the finding.
 
 ### NV12 quality equivalence check (Step 2.5)
 
@@ -320,9 +379,14 @@ removed in the post-plan cleanup; see the Step 2.5 result in
   state carried over from the first level.
 * Die and respawn while recording: the same attempt is discarded as before, and
   the post-respawn take uses fresh frame timestamps.
-* Start a take with **Hide Preview** on and a shader level. The preview must
-  stay hidden normally, the FBO capture must still render, and the saved video
-  must be upright (the capture flag is cleared on every `captureFrame` exit).
+* Start a take with **Hide Preview** on and a shader level, with **Single-Render
+  Capture** both off and on. The preview must stay hidden normally, the FBO
+  capture must still render, and the saved video must be upright. The capture
+  flag is cleared on every FBO-render exit, and the single-render pending flag
+  and last-FBO state are cleared on stop, cancel, discard, and teardown.
+* Pause or minimize a take with **Single-Render Capture** on, then stop and
+  start a new take. Confirm no stale pending capture renders or is carried into
+  the next session.
 * Automated coverage: `death-discard`, `multi-discard`, `manual-restart`,
   `start-stop-soak`, and the REC-button cases.
 
@@ -343,7 +407,7 @@ removed in the post-plan cleanup; see the Step 2.5 result in
 * Record the same level twice and confirm `<level>_<id>_2.mp4` is created.
 * If ffmpeg fails, confirm an in-game error notification includes a reason and the `.ffmpeg.log` path.
 * Play a level with shader effects while recording; confirm the on-screen preview stays upright and playable, while the final video is also upright.
-* Default `hide-preview` stays off; enable it only to hide the game preview entirely during capture, not to fix orientation.
+* Default `hide-preview` stays off; enable it only to hide the game preview entirely during capture, not to fix orientation. On the single-render path it skips only the present pass (and non-capture scene render), so do not treat it as a performance lever in A/B comparisons.
 
 ### Frame queue check
 
@@ -375,7 +439,8 @@ removed in the post-plan cleanup; see the Step 2.5 result in
   same time: both recorders rewrite scheduler `dt`, and ordering can only make
   that deterministic, not compatible.
 * Check the documented order in `docs/ARCHITECTURE.md`: scheduler first,
-  `GJBaseGameLayer::update` last, `ShaderLayer::visit` last, and PlayLayer/
+  `GJBaseGameLayer::update` last, `GJBaseGameLayer::visit` owning the
+  single-render render/present, `ShaderLayer::visit` last, and PlayLayer/
   PlayerObject lifecycle hooks first. The EclipseMenu before/after anchors are
   optional; the named `Priority::First`/`Last` fallbacks must remain.
 * The Geode log must not contain `Failed to set ... hook priority` from this
