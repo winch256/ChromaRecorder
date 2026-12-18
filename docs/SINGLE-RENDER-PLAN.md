@@ -399,6 +399,66 @@ leave 3b deferred.
 - `preview-at-capture-rate` defaults off, is documented as a preview-FPS/latency
   tradeoff, and does not claim 144 Hz support without a divisor mode.
 
+## Validation results (2026-12-16/17)
+
+Validated against the v0.11.0 implementation (`f748d46`) with the playtest
+harness. Display refresh was not captured in the 4K runs; treat the
+display-rate numbers as 60 Hz only if that refresh is confirmed. The
+`preview-at-capture-rate` numbers do not depend on display refresh above 60 Hz.
+
+### 4K60 A/B
+
+| Run | Captured | Duplicated | Gate |
+|---|---:|---:|---|
+| DEGAUSS, single-render, display-rate preview | 2747/2923 (94.0%) | 176 (6.0%) | Pass (≥93.0%, ≤~7%) |
+| DEGAUSS, single-render, `preview-at-capture-rate` | 2743/2923 (93.8%) | 180 (6.2%) | Pass |
+| DEGAUSS, single-render, hide-preview | 2735/2923 (93.6%) | 188 (6.4%) | Pass; within run noise of legacy hidden |
+| Power Point, single-render, both preview modes | 6173/6173 (100%) | 0 | Pass |
+
+The legacy comparison on the same route remains 87.0% visible / 94.1% hidden
+for DEGAUSS. Single-render reaches the Hide-Preview result rather than the
+95–100% target that the plan rejected as unrealistic for this level. The
+hidden single-render result is 0.5 point below legacy hidden; that is within
+run-to-run noise and still above the 93% gate.
+
+### Playtest matrix
+
+| Run | Cases | Result |
+|---|---:|---|
+| `singleRender: true` | 27 | 26/27 pass |
+| `singleRender: true` + `previewAtCaptureRate: true` | 27 | 27/27 pass |
+
+The only first-pass failure was `queue-depth-8`:
+
+```text
+duplicated=1 limit=0
+PBO readback: polls 442, ready 441, not-ready 1, ...
+```
+
+That is one duplicate marker out of 443 frames (0.2%), emitted when a PBO was
+not ready. It is the designed pacing behavior, not a lost or corrupt frame, and
+is well inside the 4K duplicate gate. Three targeted `queue-depth-8` repeats
+with `singleRender` passed with zero duplicates; the second full matrix also
+passed. The case's `maxDuplicated: 0` is a legacy threshold and is stricter
+than the single-render path's asynchronous readback can guarantee.
+
+### Other checks
+
+- Every matrix job carried the intended `singleRender` /
+  `previewAtCaptureRate` flags.
+- `auto-shader` golden-frame check passed; no orientation or color regression.
+- 120 fps single-render passed (886/888 captured in the targeted run; matrix
+  variants 886/889 and 887/888).
+- No unexpected GL errors, present-shader fallback warnings, or recorder
+  failures. The only `Recorder error:` lines were the expected `bad-device` and
+  `busy-port` negative tests.
+- No 144 Hz or manual pause/minimize run was part of this matrix. Those remain
+  manual checks before changing the default.
+
+**Decision:** keep both settings default-off. The implementation passes the
+Phase 3b gates, but the default flip still waits on the objective A/V sync
+check, 144 Hz judder, and manual pause/minimize coverage.
+
 ## Documentation
 
 - `docs/ARCHITECTURE.md`: capture path, visit-time render/present, orientation
