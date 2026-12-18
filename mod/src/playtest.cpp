@@ -173,6 +173,11 @@ bool jsonBool(matjson::Value const& parent, char const* key, bool fallback) {
     return parent[key].asBool().unwrapOr(fallback);
 }
 
+std::optional<bool> jsonOptionalBool(matjson::Value const& parent, char const* key) {
+    if (!parent.isObject() || !parent.contains(key)) return std::nullopt;
+    return parent[key].asBool().unwrapOr(false);
+}
+
 std::optional<EndMode> parseEndMode(std::string const& text) {
     if (text == "stopAfterFrames") return EndMode::StopAfterFrames;
     if (text == "stopAfterSeconds") return EndMode::StopAfterSeconds;
@@ -213,6 +218,9 @@ void writeReport() {
         {"audio", g_state.settings.audioEnabled},
         {"queueDepth", static_cast<int64_t>(g_state.settings.queueDepth)},
         {"forceTps", g_state.settings.forceTps},
+        {"hidePreview", g_state.settings.hidePreview},
+        {"singleRender", g_state.settings.singleRender},
+        {"previewAtCaptureRate", g_state.settings.previewAtCaptureRate},
         {"quality", static_cast<int64_t>(g_state.settings.quality)},
         {"asyncDepth", static_cast<int64_t>(g_state.settings.asyncDepth)},
         {"bDepth", static_cast<int64_t>(g_state.settings.bDepth)},
@@ -513,8 +521,10 @@ bool parseJob(std::string const& text, Job& job, std::string& error) {
     job.overrides.autoStopOnMusic = jsonBool(record, "autoStopOnMusic", false);
     job.overrides.forceTps = jsonBool(record, "forceTps", false);
     job.overrides.hidePreview = jsonBool(record, "hidePreview", false);
-    job.overrides.singleRender = jsonBool(record, "singleRender", false);
-    job.overrides.previewAtCaptureRate = jsonBool(record, "previewAtCaptureRate", false);
+    // These two stay unset unless the case asks explicitly, so the normal
+    // matrix exercises the mod's saved/default capture path.
+    job.overrides.singleRender = jsonOptionalBool(record, "singleRender");
+    job.overrides.previewAtCaptureRate = jsonOptionalBool(record, "previewAtCaptureRate");
     job.overrides.tileLayout = jsonString(record, "tiles", "Auto");
 
     auto output = jsonString(record, "output", "");

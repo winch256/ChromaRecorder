@@ -353,14 +353,6 @@ the display (display-rate at 60 Hz, or `preview-at-capture-rate` at >60 Hz), or
 visual/audio regressions appear, leave `single-render` off (the legacy path
 remains the default) and record the finding.
 
-**Current evidence (2026-12-16/17):** the 4K DEGAUSS single-render runs
-captured 93.6–94.0% with 6.0–6.4% duplicated (legacy hidden: 94.1%); Power
-Point captured 100% with 0 duplicates. The full 27-case matrix passed with
-`singleRender` + `previewAtCaptureRate`; a first `singleRender`-only pass had
-one transient `queue-depth-8` duplicate (1/443) that did not reproduce. See
-`docs/SINGLE-RENDER-PLAN.md` for the table and the remaining default-flip
-checks.
-
 ### NV12 quality equivalence check (Step 2.5)
 
 NV12 is now the only capture format. Plane-level equivalence with swscale

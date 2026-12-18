@@ -778,6 +778,13 @@ def verify(
                 int(settings.get("queueDepth", -1)) == int(verify_cfg["queueDepth"]),
                 f"expected {verify_cfg['queueDepth']}, got {settings.get('queueDepth')}",
             )
+        for flag in ("singleRender", "previewAtCaptureRate"):
+            if flag in verify_cfg:
+                checks.add(
+                    f"report {flag} setting",
+                    bool(settings.get(flag)) is bool(verify_cfg[flag]),
+                    f"{flag}={settings.get(flag)}",
+                )
         if "discards" in verify_cfg:
             expected_discards = int(verify_cfg["discards"])
             checks.add(
