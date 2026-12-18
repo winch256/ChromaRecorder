@@ -2,7 +2,7 @@
 
 Standalone Geometry Dash recording mod for Linux/Wine/Bottles with a native AV1 VAAPI hardware-encoding helper.
 
-**Status:** v0.11.0, protocol v11. Opt-in single-render capture and preview-at-capture-rate are available. The 4K60 performance plan is closed: Tier 1 (1 MiB helper pipe, FIFO duplicate revert, queue/PBO defaults raised to 8/5) and Tier 2 (GPU BT.601 NV12 conversion + transport, verified at 60.37 dB plane PSNR vs swscale) are complete. In the original Step 2.6 gate configuration, Power Point captures 100% at 4K60; DEGAUSS captures 86.9% human-played / 94.1% bot+Hide-Preview with correct pacing — the residual bound there is that level's GPU load, not recorder transport (see the Step 2.6 result in `docs/archive/4K60-PERFORMANCE-PLAN.md`). Optional sparse tick-indexed CFR (Step 2.7) remains deferred. Audio-first AV1+FLAC recording works through Wine; deterministic in-game playtests cover the main matrix, with manual visual/audio feel checks still useful.
+**Status:** v0.11.0, protocol v11. The single-render capture plan is complete: opt-in single-render capture and preview-at-capture-rate are validated and remain default off (see `docs/SINGLE-RENDER-PLAN.md`). The 4K60 performance plan is closed: Tier 1 (1 MiB helper pipe, FIFO duplicate revert, queue/PBO defaults raised to 8/5) and Tier 2 (GPU BT.601 NV12 conversion + transport, verified at 60.37 dB plane PSNR vs swscale) are complete. In the original Step 2.6 gate configuration, Power Point captures 100% at 4K60; DEGAUSS captures 86.9% human-played / 94.1% bot+Hide-Preview with correct pacing — the residual bound there is that level's GPU load, not recorder transport (see the Step 2.6 result in the project history). Optional sparse tick-indexed CFR (Step 2.7) remains deferred. Audio-first AV1+FLAC recording works through Wine; deterministic in-game playtests cover the main matrix, with manual visual/audio feel checks still useful.
 
 ## Quick start
 
@@ -53,6 +53,7 @@ On a fresh install, recording works without editing any path settings. The `.geo
 | `docs/PROTOCOL.md` | Wire protocol layout, session flow, validation, and versioning |
 | `docs/TESTING.md` | Verification checklist |
 | `docs/PLAYTEST.md` | Deterministic in-game playtest automation using an embedded auto level |
+| `docs/SINGLE-RENDER-PLAN.md` | Completed single-render capture plan: design, validation, and close-out decisions |
 | `container/` | Podman scripts and local build image |
 | `mod/` | Geode mod project (Win64, GD 2.2091, Geode 6.x) |
 | `helper/` | Native Linux encoder helper project |

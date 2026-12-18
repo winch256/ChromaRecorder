@@ -1,9 +1,10 @@
 # Single-render capture (Phase 3b) — implementation plan
 
-Status: implemented and validated; remains opt-in (default off)
+Status: **complete** (closed 2026-12-17); implemented and validated, remains opt-in (default off)
 Date: 2026-12-16
+Closed: 2026-12-17
 Base: `87177f9` (v0.10.1, protocol v11)
-Origin: Phase 3b in `docs/ROADMAP.md` at `4da0cd9`, deferred 2026-12-06
+Origin: Phase 3b at `4da0cd9`, deferred 2026-12-06 (the roadmap document has since been retired)
 
 ## Decision
 
@@ -299,7 +300,7 @@ In `RenderTexture`:
   single-render path now captures the post-update state (removing the legacy
   pre-update tick lag), and 4K manual A/B sync remains clean.
 
-## Implementation steps
+## Implementation steps (complete)
 
 1. `mod/mod.json`, `recorder.hpp`, `recorder.cpp`:
    - add `single-render` and `preview-at-capture-rate` settings and
@@ -344,7 +345,7 @@ In `RenderTexture`:
 | GPU peak still saturates | Accept ~94% on DEGAUSS; do not chase 100% with recorder changes |
 | Present shader setup failure | Fall back to the old path (or fail start clearly) |
 
-## Test plan and gates
+## Test plan and gates (complete)
 
 Baseline: current v0.10.1, same bot route, 4K60, Force TPS on, queue depth 8,
 audio on, timing logs on. **Record display refresh and output FPS for every
@@ -386,7 +387,7 @@ the display (display-rate at 60 Hz, or `preview-at-capture-rate` at >60 Hz), or
 visual/audio regressions appear, keep the old path, document the result, and
 leave 3b deferred.
 
-## Acceptance
+## Acceptance (met)
 
 - 4K DEGAUSS with preview visible: ~94% captured, ~6% duplicated, no visual or
   audio regression — using display-rate preview at 60 Hz or
@@ -403,25 +404,55 @@ leave 3b deferred.
 
 - `docs/ARCHITECTURE.md`: capture path, visit-time render/present, orientation
   flip in the conversion shader, hook ordering, preview refresh modes,
-  `hide-preview` meaning.
+  `hide-preview` meaning, and the performance note that replaces the old
+  1080p-only deferral.
 - `docs/TESTING.md`: single-render and `preview-at-capture-rate` A/B procedures
   and gates, including display refresh recording.
-- `README.md`: settings/behavior if they become user-visible.
-- `docs/ARCHITECTURE.md:204`: replace the 1080p-only deferral note with the 4K
-  evidence and the capped outcome.
+- `README.md`: settings and behavior, now that both settings are user-visible
+  under Advanced.
 
-## Open questions
+## Validation summary (2026-12-16/17)
 
-- Is +7 points on DEGAUSS worth the implementation risk? (Current answer: yes
-  for normal-play parity; no if 95%+ is required.)
-- Does the game's frame pacing improve, or only the capture rate? Needs the
-  frame-delta log.
-- What display refresh was used for the 2026-12-16 measurement? If >60 Hz, the
-  94.2% Hide-Preview proxy corresponds to `preview-at-capture-rate`, not
-  display-rate preview, and the gate should use that mode.
-- Make `single-render` default after the gates, or keep it opt-in for one
-  release? Decide after the A/B.
-- Should `preview-at-capture-rate` be restricted to `R % F == 0`, or warn and
-  allow with judder? Decide after 120/144 Hz testing.
-- After the old path is removed, remove `hide-preview` or repurpose it as a
-  visibility-only setting. Do not keep it as a performance knob.
+Validated against the v0.11.0 implementation (`f748d46`) with the playtest
+harness. Display refresh was not recorded in the 4K runs; the display-rate
+numbers are treated as 60 Hz. The `preview-at-capture-rate` numbers do not
+depend on refresh above 60 Hz.
+
+| Run | Captured | Duplicated | Gate |
+|---|---:|---:|---|
+| DEGAUSS, single-render, display-rate preview | 2747/2923 (94.0%) | 176 (6.0%) | Pass (≥93.0%, ≤~7%) |
+| DEGAUSS, single-render, `preview-at-capture-rate` | 2743/2923 (93.8%) | 180 (6.2%) | Pass |
+| DEGAUSS, single-render, hide-preview | 2735/2923 (93.6%) | 188 (6.4%) | Pass; within run noise of legacy hidden |
+| Power Point, single-render, both preview modes | 6173/6173 (100%) | 0 | Pass |
+
+The legacy comparison on the same route is 87.0% visible / 94.1% hidden for
+DEGAUSS. Single-render reaches the Hide-Preview result, not the rejected
+95–100% target. The playtest matrix passed 26/27 on the first `singleRender`
+pass and 27/27 with `singleRender` + `previewAtCaptureRate`; the only
+first-pass failure was one transient `queue-depth-8` duplicate (1/443, 0.2%)
+that did not reproduce in three targeted repeats. `auto-shader` passed with no
+orientation or color regression, 120 fps passed, and there were no unexpected
+GL errors or present-shader fallbacks.
+
+## Close-out decisions (2026-12-17)
+
+- **Scope closed as opt-in.** The capped target is accepted: +7 points on
+  DEGAUSS is worth it for normal-play parity, and the 95%+ gate is not
+  pursued. `single-render` and `preview-at-capture-rate` stay default off.
+- **Default flip is separate work.** Making `single-render` the default and
+  removing the legacy double-render path was explicitly out of scope. Before
+  that change, complete the remaining manual checks: objective A/V sync,
+  144 Hz judder, and pause/minimize coverage.
+- **Display refresh.** The 2026-12-16 measurement did not record refresh.
+  Treat the display-rate result as 60 Hz; at >60 Hz the equivalent mode is
+  `preview-at-capture-rate`, whose result is refresh-independent above 60 Hz.
+- **High-refresh policy.** Keep `preview-at-capture-rate` opt-in with the
+  documented FPS/latency tradeoff. Do not restrict it to `R % F == 0`; warn
+  about and document the 144 Hz judder instead. A divisor mode remains future
+  work.
+- **Hide Preview.** On the single-render path it is a visibility setting, not
+  a performance lever. Removing or repurposing it waits until the legacy path
+  is removed.
+- **Frame pacing.** No separate game-frame-delta measurement was taken. The
+  capture-rate and visual/audio checks found no gameplay regression, so this
+  is not a close-out blocker.

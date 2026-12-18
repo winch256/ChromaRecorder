@@ -112,7 +112,7 @@ separate header/payload writes as the mod, and reports the helper's own
 
 Expected on the baseline machine: `ok=True`, 4K receive ~45–48 fps after the
 Step 1.1 pipe enlargement (Step 1.4 median 46.45 fps, inside the expected
-45–55 fps range; the pre-1.1 baseline was ~39–41 fps, see `docs/archive/BASELINE.md`),
+45–55 fps range; the pre-1.1 baseline was ~39–41 fps, see the project history),
 1080p ~185–200 fps. (Historical Step 2.4 A/B, before NV12 became the only
 transport: the same 4K sender measured a 173.11 fps NV12 median vs an RGBA
 median of 49.22 fps the same session; do not compare future numbers against
@@ -122,7 +122,7 @@ content is a pipeline ceiling, not a DEGAUSS measurement. Artifacts are kept
 under `<bottle>/drive_c/vaapi-recorder-throughput/`.
 
 The baseline of record, including the measured in-game rows and the full
-throughput table, is in `docs/archive/BASELINE.md`.
+throughput table, is retained in the project history.
 
 ### RAM buffering check
 
@@ -253,7 +253,8 @@ background helper launch.
   show `Start request: N ms on the main thread` with `N` well under 50 ms, both
   for the first (cold helper) take and a warm take. Exception: at 4K with
   queue depth 8 the one-off slot zero-initialization measured 83.25 ms in the
-  Step 1.4 take (20.92 ms at 1080p, same depth); see `docs/archive/BASELINE.md`.
+  Step 1.4 take (20.92 ms at 1080p, same depth); see the Step 1.4 result in the
+  project history.
 * Press the stop keybind immediately after starting, before "Recording started."
   appears. Confirm "Recording cancelled; footage discarded.", no MP4/status/log
   artifact, no `vaapi-recorder-helper` process, and that Idle is reached without
@@ -358,9 +359,8 @@ remains the default) and record the finding.
 NV12 is now the only capture format. Plane-level equivalence with swscale
 was verified during Step 2.5 — 60.37 dB average PSNR vs swscale (flipped
 reference 20.49 dB) — and the one-off dump harness used for that check was
-removed in the post-plan cleanup; see the Step 2.5 result in
-`docs/archive/4K60-PERFORMANCE-PLAN.md` and the Step 2.5 section of
-`docs/archive/BASELINE.md` for the historical A/B numbers (golden-frame
+removed in the post-plan cleanup; see the Step 2.5 result in the project
+history for the historical A/B numbers (golden-frame
 0.44 vs 0.43 mean RGB error, limit 18; deterministic playtest pair within
 +0.81% on size/bitrate). Those A/B cases no longer exist.
 
@@ -415,7 +415,7 @@ removed in the post-plan cleanup; see the Step 2.5 result in
 * To force backpressure, set `Frame Queue Depth` to 1 and record at 1080p/60. Gameplay should remain responsive; video `duplicated` should be greater than zero when the worker falls behind, but the audio `sent` count should still track `produced` and the final audio must not skip.
 * Confirm audio `dropped 0` during normal play. The audio worker drains continuously, so a slow video pipe must not cause silence padding or lost samples.
 * After a death/respawn, confirm video `dropped` increases only for stale frames, the audio generation resets, and the final video/audio still contains only the surviving attempt.
-* Pacing check (the reverted Step 1.2 failure mode): at 4K with the queue full, distinct frames must stay spread over the whole take at the correct speed relative to audio — not compressed into the first part of the file with a frozen tail at EOF. Verify with `mpdecimate` (distinct frames ≈ `captured`) and, if playback timing looks wrong, `freezedetect` (freeze segments should not fill the tail; see the probe commands in `docs/archive/BASELINE.md`). Duplicate holds keep tick order in the queue FIFO; a real frame must never overtake a pending duplicate.
+* Pacing check (the reverted Step 1.2 failure mode): at 4K with the queue full, distinct frames must stay spread over the whole take at the correct speed relative to audio — not compressed into the first part of the file with a frozen tail at EOF. Verify with `mpdecimate` (distinct frames ≈ `captured`) and, if playback timing looks wrong, `freezedetect` (freeze segments should not fill the tail; see the probe commands in the project history). Duplicate holds keep tick order in the queue FIFO; a real frame must never overtake a pending duplicate.
 
 ## 6. Regression / compatibility
 
