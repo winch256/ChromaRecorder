@@ -26,8 +26,6 @@ struct SessionOverrides {
     std::optional<double> endscreenSeconds;
     std::optional<bool> autoStopOnMusic;
     std::optional<bool> forceTps;
-    std::optional<bool> hidePreview;
-    std::optional<bool> singleRender;
     std::optional<bool> previewAtCaptureRate;
     std::optional<uint16_t> port;
     std::optional<std::string> ffmpegPath;

@@ -124,22 +124,6 @@ bool prepareRecorderPaths(RecorderSettings& settings, std::string& error) {
     return true;
 }
 
-class ProjectionDelegate : public cocos2d::CCDirectorDelegate {
-public:
-    void updateProjection() override {
-        kmGLMatrixMode(KM_GL_PROJECTION);
-        kmGLLoadIdentity();
-
-        kmMat4 orthoMatrix;
-        auto size = cocos2d::CCDirector::sharedDirector()->m_obWinSizeInPoints;
-        kmMat4OrthographicProjection(&orthoMatrix, 0, size.width, size.height, 0, -1024, 1024);
-        kmGLMultMatrix(&orthoMatrix);
-
-        kmGLMatrixMode(KM_GL_MODELVIEW);
-        kmGLLoadIdentity();
-    }
-};
-
 } // namespace
 
 struct Recorder::Session {
@@ -167,7 +151,7 @@ struct Recorder::Session {
     // stop/cancel. Either path makes the other side discard instead of commit.
     std::atomic<bool> abortRequested{false};
     std::atomic<bool> cancelRequested{false};
-    // Set on the main thread once the DSP, FBO, and projection delegate are
+    // Set on the main thread once the DSP and FBO are
     // torn down. The audio worker drains until this is true so it cannot miss
     // the final DSP block.
     std::atomic<bool> captureStopped{false};
@@ -370,9 +354,9 @@ uint8_t* FrameQueue::lastFrameData() {
 
 class Recorder::RenderTexture {
 public:
-    // NV12 is the only capture format: begin() sets up the GPU RGBA->NV12
-    // conversion and the PBO ring, and fails the session if either cannot
-    // be created. There is no fallback path.
+    // begin() sets up the scene FBO, present pass, GPU RGBA->NV12 conversion,
+    // and PBO ring. All of them are required for recording, so a failure in
+    // any of them fails the session before it starts.
     RenderTexture(uint32_t width, uint32_t height)
         : m_width(width), m_height(height) {}
 
@@ -406,8 +390,8 @@ public:
         glBindRenderbuffer(GL_RENDERBUFFER, m_oldRBO);
         glBindFramebuffer(GL_FRAMEBUFFER, m_oldFBO);
 
-        // Both the NV12 conversion targets/programs and the PBO ring are
-        // required. createNv12Resources() logs its specific reason and
+        // The present pass, NV12 conversion targets/programs, and PBO ring
+        // are all required. createNv12Resources() logs its specific reason and
         // propagates it through `error`; the caller fails the start.
         if (!createNv12Resources(error)) {
             if (error.empty()) error = "NV12 GPU conversion setup failed";
@@ -441,16 +425,10 @@ public:
         return m_presentProgram != 0 && m_quadVao != 0 && m_texture != 0;
     }
 
-    /// Selects the scene orientation the NV12 conversion expects. The legacy
-    /// double-render path uses the inverted capture projection and must not
-    /// flip; the single-render path renders normally and flips the readback.
-    void setFlipV(bool flip) { m_flipV = flip; }
-
-    /// Renders `node` into the capture FBO and restores the previous FBO and
-    /// viewport. `useCustomProjection` installs the inverted-Y projection used
-    /// by the legacy double-render path; the single-render path passes false
-    /// and relies on the conversion shader's v-flip instead.
-    void renderToFbo(cocos2d::CCNode* node, bool useCustomProjection,
+    /// Renders `node` into the capture FBO with the director's normal
+    /// projection and restores the previous FBO and viewport. The NV12
+    /// conversion flips the readback vertically.
+    void renderToFbo(cocos2d::CCNode* node,
                      DurationHistogram* renderTiming = nullptr) {
         if (!node) return;
 
@@ -459,18 +437,11 @@ public:
         glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
 
         auto renderBegin = renderTiming ? Clock::now() : Clock::time_point{};
-        auto director = cocos2d::CCDirector::sharedDirector();
-        if (useCustomProjection) {
-            director->setProjection(cocos2d::kCCDirectorProjectionCustom);
-        }
         node->visit();
-        if (useCustomProjection) {
-            director->setProjection(cocos2d::kCCDirectorProjection2D);
-        }
         if (renderTiming) renderTiming->record(Clock::now() - renderBegin);
 
         glBindFramebuffer(GL_FRAMEBUFFER, m_oldFBO);
-        director->setViewport();
+        cocos2d::CCDirector::sharedDirector()->setViewport();
     }
 
     /// NV12-converts the scene texture and starts an asynchronous readback into
@@ -788,11 +759,9 @@ private:
     // averaged 2x2 block ahead of it. Both use BT.601 limited-range
     // coefficients (Y 16..235, chroma 16..240), matching the swscale
     // RGBA->NV12 conversion the helper used to perform (Plan section 3.1).
-    // The natural quad mapping (uv = position*0.5+0.5) keeps plane row 0
-    // equal to a full-frame readback row 0, because scene-texture v=0 is
-    // framebuffer y=0; the inverted capture projection therefore makes the
-    // NV12 planes come out upright. Orientation and color were verified
-    // empirically in Step 2.5 (60.37 dB plane PSNR vs swscale).
+    // The scene is rendered with the normal projection, so the conversion
+    // shaders flip v to make video row 0 the scene top. Orientation and color
+    // were verified empirically in Step 2.5 (60.37 dB plane PSNR vs swscale).
     bool createNv12Resources(std::string& error) {
         if (m_width % 2 != 0 || m_height % 2 != 0) {
             error = "odd dimensions " + std::to_string(m_width) + "x" +
@@ -890,17 +859,14 @@ void main() {
 }
 )";
         // BT.601 limited: Y = 16/255 + 0.25679R + 0.50413G + 0.09790B.
-        // u_flipV is 1 on the single-render path: the scene is rendered with
-        // the normal projection, so glReadPixels' bottom-up rows need a
-        // vertical flip to put the scene top in video row 0. The legacy path
-        // renders with the inverted capture projection and leaves it at 0.
+        // The scene is rendered with the normal projection, so the readback is
+        // flipped vertically here to put the scene top in video row 0.
         static constexpr const char* kYFragmentShader = R"(
 #version 120
 varying vec2 v_uv;
 uniform sampler2D u_scene;
-uniform float u_flipV;
 void main() {
-    vec2 uv = vec2(v_uv.x, mix(v_uv.y, 1.0 - v_uv.y, u_flipV));
+    vec2 uv = vec2(v_uv.x, 1.0 - v_uv.y);
     vec3 rgb = texture2D(u_scene, uv).rgb;
     float y = 0.0627451 + 0.25679 * rgb.r + 0.50413 * rgb.g + 0.09790 * rgb.b;
     gl_FragColor = vec4(y, y, y, 1.0);
@@ -918,9 +884,8 @@ void main() {
 varying vec2 v_uv;
 uniform vec2 u_texelSize;
 uniform sampler2D u_scene;
-uniform float u_flipV;
 void main() {
-    vec2 uv = vec2(v_uv.x, mix(v_uv.y, 1.0 - v_uv.y, u_flipV));
+    vec2 uv = vec2(v_uv.x, 1.0 - v_uv.y);
     vec2 halfTexel = u_texelSize * 0.5;
     vec3 c0 = texture2D(u_scene, uv + vec2(-halfTexel.x, -halfTexel.y)).rgb;
     vec3 c1 = texture2D(u_scene, uv + vec2( halfTexel.x, -halfTexel.y)).rgb;
@@ -932,9 +897,9 @@ void main() {
     gl_FragColor = vec4(cb, cr, 0.0, 1.0);
 }
 )";
-        // Single-render present pass: a passthrough of the scene texture. The
-        // natural quad mapping (v=0 at the screen bottom) shows the FBO upright
-        // because the scene was rendered with the normal projection.
+        // Present pass: a passthrough of the scene texture. The natural quad
+        // mapping (v=0 at the screen bottom) shows the FBO upright because the
+        // scene was rendered with the normal projection.
         static constexpr const char* kPresentFragmentShader = R"(
 #version 120
 varying vec2 v_uv;
@@ -1016,38 +981,20 @@ void main() {
             return fail(failure);
         }
 
-        // Present is only used by the single-render path. A failure here must
-        // not fail the session: leave m_presentProgram at zero so start() can
-        // fall back to the legacy double-render path.
-        if (compileShader(GL_FRAGMENT_SHADER, kPresentFragmentShader, presentFragmentShader,
-                          "present")) {
-            if (linkProgram(vertexShader, presentFragmentShader, m_presentProgram, "present")) {
-                glUseProgram(m_presentProgram);
-                m_presentSceneLocation = glGetUniformLocation(m_presentProgram, "u_scene");
-                if (m_presentSceneLocation >= 0) glUniform1i(m_presentSceneLocation, 0);
-            } else {
-                geode::log::warn(
-                    "Single-render present setup failed ({}); using the double-render path",
-                    failure);
-                if (m_presentProgram) {
-                    glDeleteProgram(m_presentProgram);
-                    m_presentProgram = 0;
-                }
-                m_presentSceneLocation = -1;
-                failure.clear();
-            }
-            glDeleteShader(presentFragmentShader);
-            presentFragmentShader = 0;
-        } else {
-            if (presentFragmentShader) {
-                glDeleteShader(presentFragmentShader);
-                presentFragmentShader = 0;
-            }
-            geode::log::warn(
-                "Single-render present shader failed ({}); using the double-render path",
-                failure);
-            failure.clear();
+        // The present pass is part of recording setup, so failing to create it
+        // fails the start instead of leaving the session without a display.
+        if (!compileShader(GL_FRAGMENT_SHADER, kPresentFragmentShader, presentFragmentShader,
+                           "present")) {
+            return fail(failure);
         }
+        if (!linkProgram(vertexShader, presentFragmentShader, m_presentProgram, "present")) {
+            return fail(failure);
+        }
+        glUseProgram(m_presentProgram);
+        m_presentSceneLocation = glGetUniformLocation(m_presentProgram, "u_scene");
+        if (m_presentSceneLocation >= 0) glUniform1i(m_presentSceneLocation, 0);
+        glDeleteShader(presentFragmentShader);
+        presentFragmentShader = 0;
 
         glDeleteShader(vertexShader);
         vertexShader = 0;
@@ -1070,8 +1017,6 @@ void main() {
         glUseProgram(m_yProgram);
         m_ySceneLocation = glGetUniformLocation(m_yProgram, "u_scene");
         if (m_ySceneLocation >= 0) glUniform1i(m_ySceneLocation, 0);
-        m_yFlipVLocation = glGetUniformLocation(m_yProgram, "u_flipV");
-        if (m_yFlipVLocation >= 0) glUniform1f(m_yFlipVLocation, 0.f);
         glUseProgram(m_uvProgram);
         m_uvSceneLocation = glGetUniformLocation(m_uvProgram, "u_scene");
         if (m_uvSceneLocation >= 0) glUniform1i(m_uvSceneLocation, 0);
@@ -1081,8 +1026,6 @@ void main() {
                         1.f / static_cast<float>(m_width),
                         1.f / static_cast<float>(m_height));
         }
-        m_uvFlipVLocation = glGetUniformLocation(m_uvProgram, "u_flipV");
-        if (m_uvFlipVLocation >= 0) glUniform1f(m_uvFlipVLocation, 0.f);
 
         GLenum glError = glGetError();
         if (glError != GL_NO_ERROR) {
@@ -1118,8 +1061,6 @@ void main() {
         m_ySceneLocation = -1;
         m_uvSceneLocation = -1;
         m_uvTexelSizeLocation = -1;
-        m_yFlipVLocation = -1;
-        m_uvFlipVLocation = -1;
         m_presentSceneLocation = -1;
     }
 
@@ -1167,7 +1108,6 @@ void main() {
         glViewport(0, 0, m_width, m_height);
         glUseProgram(m_yProgram);
         if (m_ySceneLocation >= 0) glUniform1i(m_ySceneLocation, 0);
-        if (m_yFlipVLocation >= 0) glUniform1f(m_yFlipVLocation, m_flipV ? 1.f : 0.f);
         glDrawArrays(GL_TRIANGLES, 0, 3);
 
         glBindFramebuffer(GL_FRAMEBUFFER, m_uvFbo);
@@ -1179,7 +1119,6 @@ void main() {
                         1.f / static_cast<float>(m_width),
                         1.f / static_cast<float>(m_height));
         }
-        if (m_uvFlipVLocation >= 0) glUniform1f(m_uvFlipVLocation, m_flipV ? 1.f : 0.f);
         glDrawArrays(GL_TRIANGLES, 0, 3);
 
         glUseProgram(oldProgram);
@@ -1213,12 +1152,7 @@ void main() {
     GLint m_ySceneLocation = -1;
     GLint m_uvSceneLocation = -1;
     GLint m_uvTexelSizeLocation = -1;
-    GLint m_yFlipVLocation = -1;
-    GLint m_uvFlipVLocation = -1;
     GLint m_presentSceneLocation = -1;
-    // Single-render conversion flip. False for the legacy inverted-projection
-    // path; true when the scene is rendered with the normal projection.
-    bool m_flipV = false;
     GLuint m_fbo = 0;
     GLuint m_texture = 0;
     GLint m_oldFBO = 0;
@@ -1271,38 +1205,13 @@ bool Recorder::forceTps() const {
     return session ? session->settings.forceTps : false;
 }
 
-bool Recorder::hidePreview() const {
-    auto session = m_session;
-    return session ? session->settings.hidePreview : false;
-}
-
-bool Recorder::singleRender() const {
-    auto session = m_session;
-    return session ? session->settings.singleRender : false;
-}
-
-bool Recorder::previewAtCaptureRate() const {
-    auto session = m_session;
-    return session ? session->settings.previewAtCaptureRate : false;
-}
-
-bool Recorder::isCapturing() const {
-    return m_capturing;
+bool Recorder::isRenderingToFbo() const {
+    return m_renderingToFbo;
 }
 
 void Recorder::requestCapture() {
     if (!isRecording()) return;
     if (m_capturePending < kMaxPendingCaptureTicks) ++m_capturePending;
-}
-
-uint32_t Recorder::consumeCaptureRequests() {
-    const uint32_t pending = m_capturePending;
-    m_capturePending = 0;
-    return pending;
-}
-
-bool Recorder::hasRenderedFrame() const {
-    return m_fboRendered;
 }
 
 bool Recorder::hasPendingRecording() const {
@@ -1937,7 +1846,7 @@ bool Recorder::start(RecorderSettings settings, std::string& error) {
     }
     session->startupAudioMs = elapsedMs(startBegin);
 
-    // The frame queue, FBO, and projection delegate are main-thread resources.
+    // The frame queue and FBO are main-thread resources.
     // Create them before the worker wakes so the first captured frame has a
     // destination, but do not expose Recording until the sockets are ready.
     const auto setupBegin = Clock::now();
@@ -1950,45 +1859,25 @@ bool Recorder::start(RecorderSettings settings, std::string& error) {
         session->settings.width, session->settings.height);
     std::string setupError;
     if (!m_renderTexture->begin(setupError)) {
-        // NV12/PBO setup is required; there is no fallback path. Tear down
-        // like the AudioCapture failure above: nothing has been queued,
-        // connected, or installed yet, so releasing the render texture,
-        // the session, and the audio tap is the whole cleanup.
+        // The render target, present pass, NV12/PBO conversion, and PBO ring
+        // are all required. Tear down like the AudioCapture failure above:
+        // nothing has been queued, connected, or installed yet, so releasing
+        // the render texture, the session, and the audio tap is the whole
+        // cleanup.
         AudioCapture::get().stop();
         m_renderTexture->end();
         m_renderTexture.reset();
         m_session.reset();
-        error = "NV12/PBO capture setup failed: " + setupError;
+        error = "Capture setup failed: " + setupError;
         m_state.store(RecorderState::Idle, std::memory_order_release);
         postStateChange(RecorderState::Starting, RecorderState::Idle);
         return false;
     }
 
-    // The present pass is only needed by single-render. If it failed to set
-    // up, keep the session alive on the legacy double-render path. The
-    // conversion orientation follows whichever path is active.
-    if (session->settings.singleRender && !m_renderTexture->presentReady()) {
-        geode::log::warn(
-            "Single-render present unavailable; falling back to the double-render path");
-        session->settings.singleRender = false;
-    }
-    m_renderTexture->setFlipV(session->settings.singleRender);
-
     const auto frameSize = protocol::frameBytes(
         session->settings.width, session->settings.height);
     session->queue.reset(session->settings.queueDepth, frameSize);
 
-    auto director = cocos2d::CCDirector::sharedDirector();
-    if (!session->settings.singleRender) {
-        // Legacy path: the capture projection is inverted and the conversion
-        // shader leaves the orientation alone.
-        m_oldProjectionDelegate = director->m_pProjectionDelegate;
-        m_newProjectionDelegate = new ProjectionDelegate();
-        director->m_pProjectionDelegate = m_newProjectionDelegate;
-    } else {
-        m_oldProjectionDelegate = nullptr;
-        m_newProjectionDelegate = nullptr;
-    }
     session->startupSetupMs = elapsedMs(setupBegin);
 
     geode::log::info(
@@ -2045,14 +1934,6 @@ void Recorder::teardownCapture(bool flushPending) {
     m_deferredDuplicateFrames = 0;
     m_fboRendered = false;
 
-    auto director = cocos2d::CCDirector::sharedDirector();
-    if (m_newProjectionDelegate && director->m_pProjectionDelegate == m_newProjectionDelegate) {
-        director->m_pProjectionDelegate = m_oldProjectionDelegate;
-        delete m_newProjectionDelegate;
-        director->setProjection(cocos2d::kCCDirectorProjection2D);
-    }
-    m_newProjectionDelegate = nullptr;
-    m_oldProjectionDelegate = nullptr;
 }
 
 void Recorder::flushPendingFrames() {
@@ -2286,12 +2167,32 @@ void Recorder::flushDeferredDuplicates(Session& session) {
     publishDuplicateFrames(session, count);
 }
 
-void Recorder::captureFrame(cocos2d::CCNode* node) {
+bool Recorder::onLayerVisit(cocos2d::CCNode* node) {
     auto session = m_session;
-    if (!session || !m_renderTexture || !isRecording()) return;
+    if (!session || !m_renderTexture || !isRecording() || !node) return false;
 
-    ScopedCaptureFlag capturing(m_capturing);
-    const bool timing = session->timingEnabled;
+    const uint32_t captureTicks = m_capturePending;
+    m_capturePending = 0;
+    if (captureTicks > 0) {
+        // Capture ticks own this visit: render the current scene once, issue
+        // its readback, and present that same render.
+        renderCaptureFrame(*session, node, captureTicks);
+        presentFrame();
+        return true;
+    }
+
+    // No capture is due. Capture-rate preview repeats the last FBO render;
+    // display-rate preview renders every visit.
+    if (!session->settings.previewAtCaptureRate || !m_fboRendered) {
+        renderPreviewFrame(*session, node);
+    }
+    presentFrame();
+    return true;
+}
+
+void Recorder::renderCaptureFrame(Session& session, cocos2d::CCNode* node,
+                                  uint32_t captureTicks) {
+    const bool timing = session.timingEnabled;
     const auto frameBegin = timing ? Clock::now() : Clock::time_point{};
 
     auto alignAudio = [&] {
@@ -2300,110 +2201,71 @@ void Recorder::captureFrame(cocos2d::CCNode* node) {
         // exists; sending it would make the muxed audio trail the video. This
         // runs when frame 0 is issued, not when its copy is published on the
         // next tick, so sample 0 still matches video frame 0.
-        if (!session->audioGateOpen.exchange(true, std::memory_order_acq_rel)) {
-            session->audio.clear();
+        if (!session.audioGateOpen.exchange(true, std::memory_order_acq_rel)) {
+            session.audio.clear();
             geode::log::debug("Audio aligned to frame 0 at sample {}",
-                              session->audio.producedFrames());
+                              session.audio.producedFrames());
         }
     };
 
-    harvestCompletedFrame(*session);
+    // Harvest the previous readback before issuing the new one, keeping the
+    // one-tick asynchronous readback latency.
+    const bool queued = harvestCompletedFrame(session);
 
     const int pbo = m_renderTexture->acquirePbo();
-    if (pbo >= 0 && node) {
-        ++session->pboIssues;
-        // Capture the current picture into the next pack buffer. The fence
-        // is checked on a later tick, so nothing here waits for the GPU.
-        // The legacy path renders with the inverted capture projection.
-        m_renderTexture->renderToFbo(
-            node, true, timing ? &session->render : nullptr);
+    if (pbo >= 0) {
+        ++session.pboIssues;
+        {
+            ScopedCaptureFlag rendering(m_renderingToFbo);
+            m_renderTexture->renderToFbo(
+                node, timing ? &session.render : nullptr);
+        }
         m_renderTexture->issuePbo(
-            pbo, session->queue.generation(),
-            timing ? &session->readback : nullptr);
+            pbo, session.queue.generation(),
+            timing ? &session.readback : nullptr);
+        m_fboRendered = true;
         alignAudio();
-    } else if (pbo < 0) {
-        ++session->pboNoFree;
-    }
-
-    if (timing) session->frameTotal.record(Clock::now() - frameBegin);
-}
-
-void Recorder::renderSingleFrame(cocos2d::CCNode* node, uint32_t captureTicks) {
-    auto session = m_session;
-    if (!session || !m_renderTexture || !isRecording() || !node) return;
-
-    const bool timing = session->timingEnabled;
-    const auto frameBegin = timing ? Clock::now() : Clock::time_point{};
-
-    auto alignAudio = [&] {
-        if (!session->audioGateOpen.exchange(true, std::memory_order_acq_rel)) {
-            session->audio.clear();
-            geode::log::debug("Audio aligned to frame 0 at sample {}",
-                              session->audio.producedFrames());
-        }
-    };
-
-    if (captureTicks > 0) {
-        // Harvest the previous readback before issuing the new one, matching
-        // the legacy path's one-tick latency.
-        const bool queued = harvestCompletedFrame(*session);
-
-        const int pbo = m_renderTexture->acquirePbo();
-        if (pbo >= 0) {
-            ++session->pboIssues;
-            {
-                // The nested node->visit() must fall through to the vanilla
-                // visit, and the shader-layer hook must not apply the legacy
-                // capture flip on this path.
-                ScopedCaptureFlag capturing(m_capturing);
-                m_renderTexture->renderToFbo(
-                    node, false, timing ? &session->render : nullptr);
-            }
-            m_renderTexture->issuePbo(
-                pbo, session->queue.generation(),
-                timing ? &session->readback : nullptr);
-            m_fboRendered = true;
-            alignAudio();
-        } else {
-            ++session->pboNoFree;
-            // The PBO ring is full. A visible preview still needs a new
-            // render or the screen would freeze; with hide-preview there is
-            // nothing to present, so skip the render like the legacy path.
-            if (!hidePreview()) {
-                ScopedCaptureFlag capturing(m_capturing);
-                m_renderTexture->renderToFbo(
-                    node, false, timing ? &session->render : nullptr);
-                m_fboRendered = true;
-            }
-        }
-
-        // A laggy display frame can cover several simulation capture ticks
-        // (Force TPS runs 240 Hz substeps between visits). This visit rendered
-        // and will read back one frame; fill the remaining output ticks with
-        // duplicate markers so the video timeline keeps real-time duration and
-        // does not speed up. Defer only if no frame exists to duplicate yet.
-        if (captureTicks > 1) {
-            const uint32_t extras = captureTicks - 1;
-            if (queued || session->queue.hasLastFrame()) {
-                publishDuplicateFrames(*session, extras);
-            } else {
-                m_deferredDuplicateFrames = std::min(
-                    kMaxPendingCaptureTicks, m_deferredDuplicateFrames + extras);
-            }
-        }
     } else {
-        // Display-rate preview: render the scene every display frame even
-        // when no capture is due. No capture logic runs.
-        ScopedCaptureFlag capturing(m_capturing);
+        ++session.pboNoFree;
+        // The PBO ring is full, so this tick cannot be captured. The preview
+        // still needs a fresh render or the screen would freeze.
+        ScopedCaptureFlag rendering(m_renderingToFbo);
         m_renderTexture->renderToFbo(
-            node, false, timing ? &session->render : nullptr);
+            node, timing ? &session.render : nullptr);
         m_fboRendered = true;
     }
 
-    if (timing) session->frameTotal.record(Clock::now() - frameBegin);
+    // A laggy display frame can cover several simulation capture ticks (Force
+    // TPS runs 240 Hz substeps between visits). This visit renders and will
+    // read back one frame; fill the remaining output ticks with duplicate
+    // markers so the video timeline keeps real-time duration and does not
+    // speed up. Defer only if no frame exists to duplicate yet.
+    if (captureTicks > 1) {
+        const uint32_t extras = captureTicks - 1;
+        if (queued || session.queue.hasLastFrame()) {
+            publishDuplicateFrames(session, extras);
+        } else {
+            m_deferredDuplicateFrames = std::min(
+                kMaxPendingCaptureTicks, m_deferredDuplicateFrames + extras);
+        }
+    }
+
+    if (timing) session.frameTotal.record(Clock::now() - frameBegin);
 }
 
-void Recorder::presentSingleFrame() {
+void Recorder::renderPreviewFrame(Session& session, cocos2d::CCNode* node) {
+    const bool timing = session.timingEnabled;
+    const auto frameBegin = timing ? Clock::now() : Clock::time_point{};
+    {
+        ScopedCaptureFlag rendering(m_renderingToFbo);
+        m_renderTexture->renderToFbo(
+            node, timing ? &session.render : nullptr);
+    }
+    m_fboRendered = true;
+    if (timing) session.frameTotal.record(Clock::now() - frameBegin);
+}
+
+void Recorder::presentFrame() {
     if (!m_renderTexture || !isRecording() || !m_fboRendered) return;
     m_renderTexture->present();
 }

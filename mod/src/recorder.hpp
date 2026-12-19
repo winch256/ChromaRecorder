@@ -59,13 +59,8 @@ struct RecorderSettings : StreamSettings {
     double endscreenSeconds = 3.4;
     bool autoStopOnMusic = false;
     bool forceTps = false;
-    bool hidePreview = false;
-    /// Experimental single-render capture path. When true the visit hook owns
-    /// the FBO render, presents the same render to the screen, and reads that
-    /// render back for video instead of rendering the scene twice.
-    bool singleRender = false;
-    /// Only meaningful with `singleRender`: on non-capture display frames,
-    /// repeat the last FBO render instead of re-rendering the scene.
+    /// On non-capture display frames, repeat the last FBO render instead of
+    /// re-rendering the scene. Display-rate preview is the default.
     bool previewAtCaptureRate = false;
 };
 
@@ -157,10 +152,10 @@ public:
     bool isBusy() const { return state() != RecorderState::Idle; }
     RecorderState state() const;
 
-    /// True only while `captureFrame` is inside its FBO render. Used by the
-    /// visit hooks to let shader layers flip for the capture render without
-    /// affecting the on-screen preview. Main thread only.
-    bool isCapturing() const;
+    /// True only while the recorder is inside its re-entrant FBO scene render.
+    /// Lets the level visit hook pass the nested draw through without handling
+    /// it again. Main thread only.
+    bool isRenderingToFbo() const;
 
     /// Deferred start requested from the level info screen. The flag is cleared
     /// by the first hook that can resolve PlayLayer::get() (or by the level
@@ -178,30 +173,21 @@ public:
 
     /// Discards frames already queued but keeps recording for the next attempt.
     void discardFrames();
-    /// Captures one frame into the session and sets `isCapturing()` for the
-    /// duration of the FBO render, including all early-return paths.
-    void captureFrame(cocos2d::CCNode* node);
 
-    /// Single-render path: records that one capture tick is due on the next
-    /// visit. The update hook calls this instead of captureFrame(); the actual
-    /// render happens in the visit hook. Main thread only.
+    /// Records that one capture tick is due on the next visit. Called by the
+    /// update hook; the actual render happens in the visit hook after the
+    /// simulation and before the scene would normally be drawn. Main thread
+    /// only.
     void requestCapture();
-    /// Returns and clears the number of capture ticks requested since the
-    /// previous visit.
-    uint32_t consumeCaptureRequests();
 
-    /// Single-render path: renders `node` into the capture FBO. When
-    /// `captureTicks` is non-zero, also harvests the previous readback, issues
-    /// one new readback, and emits duplicate markers for any additional ticks
-    /// so a laggy display frame does not shorten the output video. A value of
-    /// zero renders a non-capture preview frame. Present the result with
-    /// presentSingleFrame(). Main thread only.
-    void renderSingleFrame(cocos2d::CCNode* node, uint32_t captureTicks);
-    /// Single-render path: presents the last FBO render to the screen.
-    /// No-op until the first FBO render of the session. Main thread only.
-    void presentSingleFrame();
-    /// True once a single-render FBO render has succeeded this session.
-    bool hasRenderedFrame() const;
+    /// Handles an active level visit while recording. Consumes capture
+    /// requests, renders into the capture FBO, issues the readback and its
+    /// duplicate markers, and applies the preview policy (present the capture
+    /// render, repeat the last render, render a preview-only frame, or draw
+    /// nothing when preview is hidden). Returns false without drawing when no
+    /// session or render target is available, so the caller can fall through to
+    /// the normal visit. Main thread only.
+    bool onLayerVisit(cocos2d::CCNode* node);
 
     // Immutable per-session snapshot read by the frame hooks. Return safe
     // defaults when no session exists.
@@ -209,9 +195,6 @@ public:
     double endscreenSeconds() const;
     bool autoStopOnMusic() const;
     bool forceTps() const;
-    bool hidePreview() const;
-    bool singleRender() const;
-    bool previewAtCaptureRate() const;
 
 private:
     struct Session;
@@ -224,6 +207,9 @@ private:
     arc::Future<bool> waitForAudioDoneAsync(std::shared_ptr<Session> session);
     arc::Future<> finalizeAndReportAsync(std::shared_ptr<Session> session, uint32_t sentFrames);
     void finishSessionState(std::shared_ptr<Session> const& session);
+    void renderCaptureFrame(Session& session, cocos2d::CCNode* node, uint32_t captureTicks);
+    void renderPreviewFrame(Session& session, cocos2d::CCNode* node);
+    void presentFrame();
     void teardownCapture(bool flushPending);
     bool harvestCompletedFrame(Session& session);
     void publishDuplicateFrames(Session& session, uint32_t count);
@@ -242,18 +228,16 @@ private:
     geode::async::TaskHolder<void> m_lifecycleTask;
     std::atomic<RecorderState> m_state{RecorderState::Idle};
     // Main-thread hook state. None of these are touched by the workers.
-    bool m_capturing = false;
+    bool m_renderingToFbo = false;
     bool m_pendingRecord = false;
-    // Single-render state: capture ticks requested by update() and consumed
-    // by visit(), plus whether the FBO holds a frame that can be repeated.
+    // Capture ticks requested by update() and consumed by visit(), plus whether
+    // the FBO holds a frame that can be repeated by capture-rate preview.
     // Coalescing several ticks into one visit emits synthetic duplicates so
     // output frame count still tracks simulation/audio time during display lag.
     uint32_t m_capturePending = 0;
     uint32_t m_deferredDuplicateFrames = 0;
     bool m_fboRendered = false;
     double m_forceTpsAccumulator = 0.0;
-    cocos2d::CCDirectorDelegate* m_oldProjectionDelegate = nullptr;
-    cocos2d::CCDirectorDelegate* m_newProjectionDelegate = nullptr;
 };
 
 } // namespace vaapi_recorder

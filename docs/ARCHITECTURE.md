@@ -42,12 +42,11 @@ covers the runtime process/data-flow design.
 `Recorder` is a single state machine: `Idle -> Starting -> Recording ->
 Finalizing -> Idle`, plus `Aborting`. `start()` does only main-thread work
 (validate the level, snapshot settings, convert and validate every sandbox path,
-create the output folder, attach the audio DSP, allocate the frame ring, create
-the FBO and either the single-render present pass or the legacy projection
-delegate) and then hands the session to one owned lifecycle worker (an Arc
+create the output folder, attach the audio DSP, allocate the frame ring, and
+create the FBO, present pass, and capture resources) and then hands the session to one owned lifecycle worker (an Arc
 task). That worker spawns the helper, connects both loopback sockets, and
 completes the v11 handshake; only then does the state become `Recording` and
-the started callback fire. `captureFrame()`, `requestCapture()`, and the
+the started callback fire. `onLayerVisit()`, `requestCapture()`, and the
 auto-stop hooks require `Recording`, so frames and stop timers cannot run
 during `Starting`.
 
@@ -70,12 +69,11 @@ the same fields explicitly for a respawn. The `PlayLayer` hooks use
 `geode::cast::modify_cast` to reach the base layer's fields.
 
 Cross-hook session state lives in `Recorder`: the deferred REC start, the
-`isCapturing()` flag that the visit hooks read for the nested FBO draw, the
-single-render `m_capturePending` tick count set by `update()` and consumed by
-`visit()`, and `m_fboRendered` for repeating the last FBO in
-`preview-at-capture-rate` mode. The capture flag is set with a scope guard, so
-an early return cannot leave it set; pending and last-FBO state are cleared on
-start, discard, and teardown. The force-TPS accumulator is also in `Recorder`
+`isRenderingToFbo()` flag that the visit hook reads for the nested FBO draw, the
+`m_capturePending` tick count set by `update()` and consumed by `visit()`, and
+`m_fboRendered` for repeating the last FBO in `preview-at-capture-rate` mode.
+The FBO-render flag is set with a scope guard, so an early return cannot leave
+it set; pending and last-FBO state are cleared on start, discard, and teardown. The force-TPS accumulator is also in `Recorder`
 because `CCScheduler` is a `CCObject` rather than a `CCNode`, so Geode cannot
 attach `Fields` to it.
 
@@ -99,26 +97,19 @@ fallback remains.
   resets whenever either condition is false or a level resets.
 * `GJBaseGameLayer::update` runs last before the vanilla simulation body
   (`Priority::Last`, after EclipseMenu). It sees the final `dt` that reaches
-  the simulation, including speedhack/TPS-bypass scaling. The legacy path
-  captures synchronously before the current tick is simulated and before
-  render; the single-render path only sets the pending capture request, and
-  the render happens in `visit()` after the simulation has updated the scene.
-  A scheduled selector would run after the current update target, so this
-  stays a hook.
-* `GJBaseGameLayer::visit` owns the single-render render/present: on a capture
-  tick it renders the layer into the FBO, harvests/issues the readback, and
-  presents; on non-capture frames it either renders/presents every display
-  frame or repeats the last FBO when `preview-at-capture-rate` is on. The FBO
-  render's nested `node->visit()` is detected by `isCapturing()` and falls
-  through to the vanilla `visit()`. Only the active `PlayLayer` is
-  intercepted. `hide-preview` skips the present on the single-render path
-  (and skips the non-capture scene render), and suppresses the whole legacy
-  on-screen visit.
-* `ShaderLayer::visit` runs last (`Priority::Last`, after EclipseMenu) so the
-  legacy capture-only Y-flip is the innermost transform around the original
-  draw. Other mods' scale/transform fixes still compose, and the original
-  scale is restored even if it was not 1. The flip is skipped on the
-  single-render path, which renders with the normal projection.
+  the simulation, including speedhack/TPS-bypass scaling. It only requests
+  capture; the render happens in `visit()` after the simulation has updated the
+  scene. A scheduled selector would run after the current update target, so
+  this stays a hook.
+* `GJBaseGameLayer::visit` hands the active `PlayLayer` visit to
+  `Recorder::onLayerVisit()`, which owns rendering and preview presentation.
+  On a capture tick it renders the layer into the FBO, harvests/issues the
+  readback, and presents that same render unless preview is hidden. On
+  non-capture frames it either renders/presents a preview-only frame or
+  repeats the last FBO when `preview-at-capture-rate` is on. The FBO render's
+  nested `node->visit()` is detected by `isRenderingToFbo()` and falls through
+  to the vanilla `visit()`. Only the active `PlayLayer` is intercepted; other
+  layers visit normally.
 * `PlayLayer` lifecycle hooks and `PlayerObject::playerDestroyed` run first
   (`Priority::First`, before EclipseMenu). The death notification happens before
   another mod can trigger a respawn, and level-done/timing resets, the
@@ -131,16 +122,13 @@ still unsupported.
 
 ## Capture path (adapted from EclipseMenu)
 
-1. `start()` allocates a bounded ring of `Frame Queue Depth` NV12 pixel buffers (default 8), an FBO with an RGBA8 scene texture, and a 5-buffer pixel-pack-buffer ring (slots hold separate Y and UV pack buffers). It also holds full-size Y (`GL_R8`) and half-size UV (`GL_RG8`) conversion targets plus two `#version 120` fullscreen-triangle programs (Y and UV) and an optional passthrough present program. NV12 conversion and PBO setup are required: if either fails, `start()` tears the session down and returns an error before the queue is allocated or the handshake completes — there is no fallback capture path. If the present program fails while `single-render` is on, the session logs a warning and falls back to the legacy double-render path for that session. It returns as soon as that main-thread preparation is done; the helper launch and socket handshake run on the lifecycle worker. Frames are not captured until the session reaches `Recording`.
+1. `start()` allocates a bounded ring of `Frame Queue Depth` NV12 pixel buffers (default 8), an FBO with an RGBA8 scene texture, and a 5-buffer pixel-pack-buffer ring (slots hold separate Y and UV pack buffers). It also holds full-size Y (`GL_R8`) and half-size UV (`GL_RG8`) conversion targets plus `#version 120` fullscreen-triangle programs for Y, UV, and the passthrough present pass. The present pass, NV12 conversion, and PBO setup are all required: if any fails, `start()` tears the session down and returns an error before the queue is allocated or the handshake completes — there is no fallback capture path. It returns as soon as that main-thread preparation is done; the helper launch and socket handshake run on the lifecycle worker. Frames are not captured until the session reaches `Recording`.
 2. If **Record Game Audio** is enabled, `AudioCapture` attaches a pass-through custom DSP to FMOD's master channel group. It copies audio unchanged to the speakers and publishes the final stereo mix into a 16-second lock-free `AudioQueue` ring without allocating or blocking on the audio thread. The audio worker stays gated until the first real video frame is published; at that point the ring is cleared at the producer's current head, so startup pre-roll is discarded and sample 0 matches video frame 0.
-3. Orientation depends on the capture path:
-   * **Legacy (`single-render` off):** a `CCDirectorDelegate` replaces `updateProjection()` so the FBO render uses an inverted-Y orthographic projection; combined with `glReadPixels`' bottom-up rows, the video ends up upright. Shader layers draw their own fullscreen quad and ignore that projection, so the `ShaderLayer::visit` hook flips them during the capture render only.
-   * **Single-render (`single-render` on):** the scene is rendered with the director's current (normal) projection and no shader-layer flip. The NV12 conversion shaders set `u_flipV=1` so the vertical flip happens in the conversion pass (video row 0 is the scene top). The present pass samples the scene texture bottom-up, so the screen is upright. There is no protocol orientation flag: v11 removed `FlipVertical` and orientation is constant.
+3. Orientation is fixed. The scene is rendered with the director's current (normal) projection and no shader-layer transform. The NV12 conversion shaders flip v so the vertical flip happens in the conversion pass (video row 0 is the scene top). The present pass samples the scene texture bottom-up, so the screen is upright. There is no protocol orientation flag: v11 removed `FlipVertical` and orientation is constant.
 4. Capture scheduling and the per-tick pipeline:
-   * **Legacy:** `GJBaseGameLayer::update` calls `captureFrame()` on each output tick, before the simulation and before render. It harvests the previous readback, renders `PlayLayer` into the FBO with the inverted projection, and issues the new readback. The legacy path skips the render when the PBO ring is full.
-   * **Single-render:** `GJBaseGameLayer::update` only increments the `m_capturePending` tick count with `requestCapture()`; the render happens in the visit hook after the simulation has updated the scene for that frame. On a capture tick (`GJBaseGameLayer::visit`, active `PlayLayer` only), it renders the layer into the FBO with the normal projection (the nested `node->visit()` falls through to the vanilla visit via the `isCapturing()` guard), harvests the previous PBO, converts/issues the current readback, then presents the same FBO to the currently bound screen/wrapper FBO unless `hide-preview` is on. If a laggy display frame spans several capture ticks (Force TPS runs 240 Hz substeps between visits), the visit renders/reads back once and publishes duplicate markers for the extra ticks, keeping the output frame count tied to simulation/audio time instead of speeding up. The pending count is cleared on stop, cancel, discard, and teardown.
-   * **Preview modes (single-render only):** in the default display-rate mode, non-capture display frames render the scene into the FBO and present it with no capture logic. With `preview-at-capture-rate`, non-capture frames skip the scene render, conversion, and readback, and present the last FBO instead (rendering it once before the first capture tick so the screen is not blank). This repeats cleanly at 120/240 Hz (multiples of 60) but judders at 144 Hz since 144/60 is not an integer; there is no divisor mode. `hide-preview` on this path skips only the present on capture ticks and skips the non-capture scene render entirely, so it is a visibility setting, not a performance lever. On the legacy path `hide-preview` suppresses the whole on-screen visit and does avoid the preview render.
-   * **Per-tick capture logic (both paths):**
+   * `GJBaseGameLayer::update` only increments the `m_capturePending` tick count with `requestCapture()`; the render happens in the visit hook after the simulation has updated the scene for that frame. On a capture tick (`GJBaseGameLayer::visit`, active `PlayLayer` only), `onLayerVisit()` renders the layer into the FBO with the normal projection (the nested `node->visit()` falls through to the vanilla visit via the `isRenderingToFbo()` guard), harvests the previous PBO, converts/issues the current readback, then presents the same FBO to the currently bound screen/wrapper FBO. If a laggy display frame spans several capture ticks (Force TPS runs 240 Hz substeps between visits), the visit renders/reads back once and publishes duplicate markers for the extra ticks, keeping the output frame count tied to simulation/audio time instead of speeding up. The pending count is cleared on stop, cancel, discard, and teardown.
+   * **Preview policies:** in the default display-rate mode, non-capture display frames render the scene into the FBO and present it with no capture logic. With `preview-at-capture-rate`, non-capture frames skip the scene render, conversion, and readback, and present the last FBO instead (rendering it once before the first capture tick so the screen is not blank). This repeats cleanly at 120/240 Hz (multiples of 60) but judders at 144 Hz since 144/60 is not an integer; there is no divisor mode.
+   * **Per-tick capture logic:**
      * poll the oldest in-flight PBO with a zero-timeout `glClientWaitSync`; if it
        completed, copy it into a free ring slot with `glGetBufferSubData` and
        publish that slot (otherwise queue a duplicate marker),
@@ -150,17 +138,15 @@ still unsupported.
        for Y, `GL_RG` for UV, whose byte pairs are NV12's interleaved Cb,Cr)
        into the slot's pack buffers. Insert one `glFenceSync` after the
        readbacks and `glFlush` so the GPU can work on it while the game
-       continues. The conversion's quad mapping and `u_flipV` keep plane row 0
-       equal to video row 0; the legacy path's inverted projection and the
-       single-render path's v-flip both produce upright planes,
+       continues. The conversion's v-flip keeps plane row 0 equal to the scene
+       top and video row 0,
      * the frame is collected on a later tick, so the game thread never waits for
        `glReadPixels`.
-     * On the single-render path, a full PBO ring still renders when the
-       preview is visible (so the screen does not freeze) and counts
-       `pboNoFree`; with `hide-preview` it may skip the render.
-   This NV12+PBO path is the only capture path. If NV12 conversion or PBO
-   setup fails at `start()`, recording start fails with an error
-   notification instead of falling back.
+     * A full PBO ring still renders a preview-only frame so the screen does
+       not freeze and counts `pboNoFree`.
+   This NV12+PBO path is the only capture path. If the present pass, NV12
+   conversion, or PBO setup fails at `start()`, recording start fails with an
+   error notification instead of falling back.
 5. If every slot is still owned by the worker, the producer queues a tiny duplicate marker instead of capturing; the worker re-sends its latest frame from a dedicated swapped buffer with the next index. That buffer lets the worker release the ring slot immediately, so depth 1 still captures new frames whenever the worker catches up. A PBO frame that is not ready by the next tick also becomes a duplicate marker. Discards invalidate queued frames, the remembered frame, and any in-flight PBOs with a generation counter. Real frames and duplicate markers share one FIFO (`FrameQueue::m_ready`) in tick order, and `waitAsync()` pops only the front: a queued duplicate hold is never overtaken by a later real frame. This ordering is a correctness invariant, not an optimization target — the reverted Step 1.2 counter that prioritized real frames over pending duplicates compressed gameplay into the first ~39 s and left a frozen tail at EOF (see the Step 1.2 result in the project history).
 6. The video and audio workers own separate sockets; no ffmpeg code runs in the game process. PCM is streamed continuously with a monotonic sample index instead of being paced by video frame index, so stalls cannot cause silence padding or dropped samples after capture begins. The helper writes each contiguous chunk to `/dev/shm` and muxes by sample timing without `-shortest`. Geode logs a final `Frame handoff: sent ...` line with frame and audio counters.
 7. `LevelInfoLayer`'s small top-left **REC** button sets a pending flag then calls vanilla `onPlay()`. `PlayLayer::onEnterTransitionDidFinish()` consumes it and calls `startRecording()`, with a `GJBaseGameLayer::update()` fallback in case the scene hook runs before `PlayLayer::get()` is set. The keybind instead resets `PlayLayer` to the start then records; pressing it again stops and finalizes the session.
@@ -217,9 +203,9 @@ Rate control stays fixed at CQP. `0` is not exposed for `-global_quality` becaus
 | Audio socket error | Audio worker requests a full abort; both streams are discarded and no MP4 is published. |
 | Abort before PCM handshake | Helper watches the video socket while waiting for audio and exits silently, leaving no MP4, status, or log artifacts. |
 | Discard control fails | Helper sends a rejected ack or closes; mod stops capture and shows an error. |
-| PBO setup fails | Recording start fails with an error notification (`NV12/PBO capture setup failed: PBO ring creation failed`); the session is torn down before the queue, delegate, or handshake. |
+| PBO setup fails | Recording start fails with an error notification (`Capture setup failed: PBO ring creation failed`); the session is torn down before the queue or handshake. |
 | NV12 conversion setup fails | One warning with the reason (shader compile/link, incomplete FBO, odd dimensions, or GL error), then recording start fails with an error notification carrying that reason; the session is torn down as above. |
-| Single-render present setup fails | Warning logged; `single-render` is turned off for that session and the legacy double-render path (projection delegate and no conversion flip) runs instead. |
+| Present pass setup fails | One warning with the shader/FBO reason, then recording start fails with an error notification carrying that reason; the session is torn down as above. |
 | ffmpeg exits non-zero | Helper sends reason + ffmpeg exit code and writes diagnostic `.status.json`/`.ffmpeg.log`; mod shows an error popup with the log path. |
 | Audio mux fails | Video encode result is discarded; helper reports the mux error and no partial MP4 is stored (diagnostic files may remain). |
 | GD crashes/quits | Hooks stop the session; helper's idle timeout cleans up orphans. |
@@ -227,7 +213,7 @@ Rate control stays fixed at CQP. `0` is not exposed for `-global_quality` becaus
 
 ## Extension points
 
-* **Performance:** the bounded frame queue (default depth 8), `/dev/shm` video/audio buffering, and 5-buffer PBO readback are in place. The earlier single-render deferral was based on 1080p/60 numbers where the FBO render was 0.16–0.18 ms p50 and the PBO copy dominated. That was superseded by the 2026-12-16 4K60 DEGAUSS A/B: hiding the preview dropped mean GPU busy 73.1 → 60.0 and duplicates 13.0% → 5.8%, showing the extra scene render is the largest recorder-side GPU cost at 4K. The single-render plan is closed: the path is opt-in behind `single-render` and validated at 93.6–94.0% captured / 6.0–6.4% duplicated on 4K DEGAUSS (the level itself saturates the GPU at its peak), matching the Hide-Preview run rather than the rejected 95–100% target. `preview-at-capture-rate` makes the load match Hide-Preview on >60 Hz displays where the capture FPS is a divisor of the refresh rate; 144 Hz judders and remains a documented limitation.
+* **Performance:** the bounded frame queue (default depth 8), `/dev/shm` video/audio buffering, and 5-buffer PBO readback are in place. The earlier single-render deferral was based on 1080p/60 numbers where the FBO render was 0.16–0.18 ms p50 and the PBO copy dominated. That was superseded by the 2026-12-16 4K60 DEGAUSS A/B: suppressing the preview dropped mean GPU busy 73.1 → 60.0 and duplicates 13.0% → 5.8%, showing the extra scene render is the largest recorder-side GPU cost at 4K. The single-render design is now the only capture pipeline: it was validated at 93.6–94.0% captured / 6.0–6.4% duplicated on 4K DEGAUSS (the level itself saturates the GPU at its peak), matching the preview-suppressed run rather than the rejected 95–100% target. `preview-at-capture-rate` can lower preview load further on >60 Hz displays where the capture FPS is a divisor of the refresh rate; 144 Hz judders and remains a documented limitation.
 * **Audio:** v9 makes PCM authoritative: a pass-through DSP feeds a lock-free ring, a dedicated socket carries monotonic sample-indexed chunks, and the helper muxes 32-bit FLAC by sample timing. Source-track separation is out of scope.
 * **Session abort:** leaving a level sends `kAbortFrameIndex`; the helper kills ffmpeg, deletes the `/dev/shm` buffers and exits without publishing a video or status file. This is distinct from the respawn discard, which restarts ffmpeg inside the same session.
 * **Other codecs:** would require reintroducing codec selection and protocol validation; intentionally out of scope for this prototype.

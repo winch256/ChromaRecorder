@@ -10,7 +10,6 @@
 #include <Geode/modify/LevelInfoLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
-#include <Geode/modify/ShaderLayer.hpp>
 #include <Geode/ui/Notification.hpp>
 #include <Geode/utils/casts.hpp>
 #include <Geode/utils/cocos.hpp>
@@ -295,8 +294,6 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
     }
     settings.autoStopOnMusic = overrides.autoStopOnMusic.value_or(waitForMusicEnd);
     settings.forceTps = overrides.forceTps.value_or(boolSetting("force-tps"));
-    settings.hidePreview = overrides.hidePreview.value_or(boolSetting("hide-preview"));
-    settings.singleRender = overrides.singleRender.value_or(boolSetting("single-render"));
     settings.previewAtCaptureRate =
         overrides.previewAtCaptureRate.value_or(boolSetting("preview-at-capture-rate"));
     auto port = static_cast<uint16_t>(std::clamp<int64_t>(intSetting("ipc-port"), 1024, 65535));
@@ -743,14 +740,10 @@ class $modify(GameLayerHook, GJBaseGameLayer) {
         if (time >= frameDt) {
             fields->m_extraTime = time - frameDt;
             fields->m_lastFrameTime = fields->m_totalTime;
-            auto& recorder = Recorder::get();
-            if (recorder.singleRender()) {
-                // The single-render path renders in the visit hook, after the
-                // simulation has updated the scene for this frame.
-                recorder.requestCapture();
-            } else {
-                recorder.captureFrame(PlayLayer::get());
-            }
+            // The visit hook renders after the simulation has updated the
+            // scene for this frame, so capture is requested here rather than
+            // rendered before the vanilla update.
+            Recorder::get().requestCapture();
 #ifdef VAAPI_PLAYTEST
             vaapi_recorder::playtest::onCapturedFrame();
 #endif
@@ -762,49 +755,24 @@ class $modify(GameLayerHook, GJBaseGameLayer) {
     void visit() {
         auto& recorder = Recorder::get();
 
-        // The capture FBO render calls node->visit() re-entrantly. Let the
+        // The recorder's FBO render calls node->visit() re-entrantly. Let the
         // nested draw reach the vanilla visit instead of handling it again.
-        if (recorder.isCapturing()) {
+        if (recorder.isRenderingToFbo()) {
             GJBaseGameLayer::visit();
             return;
         }
 
-        if (recorder.isRecording() && recorder.singleRender() &&
+        // An active level visit belongs to the recorder while recording: it
+        // either renders into the capture FBO (and presents that render when
+        // preview is visible) or deliberately draws nothing for hidden preview.
+        // Other layers keep their ordinary visit.
+        if (recorder.isRecording() &&
             static_cast<GJBaseGameLayer*>(this) ==
-                static_cast<GJBaseGameLayer*>(PlayLayer::get())) {
-            const bool hidden = recorder.hidePreview();
-            const uint32_t captureTicks = recorder.consumeCaptureRequests();
-            if (captureTicks > 0) {
-                // Capture tick(s): render into the FBO, harvest/issue the
-                // readback, fill any extra coalesced ticks with duplicates,
-                // then present the same render.
-                recorder.renderSingleFrame(this, captureTicks);
-                if (!hidden) recorder.presentSingleFrame();
-            } else if (hidden) {
-                // Hide-preview: nothing is displayed, so skip the scene render
-                // entirely on non-capture frames (both preview modes).
-            } else if (recorder.previewAtCaptureRate()) {
-                // Repeat the last FBO render at the capture rate. Render once
-                // before the first capture tick so the screen is not blank.
-                if (!recorder.hasRenderedFrame()) {
-                    recorder.renderSingleFrame(this, 0);
-                }
-                recorder.presentSingleFrame();
-            } else {
-                // Display-rate preview: render and present every display
-                // frame, with no capture logic on non-capture frames.
-                recorder.renderSingleFrame(this, 0);
-                recorder.presentSingleFrame();
-            }
+                static_cast<GJBaseGameLayer*>(PlayLayer::get()) &&
+            recorder.onLayerVisit(this)) {
             return;
         }
 
-        // EclipseMenu suppresses the on-screen preview while capturing, but
-        // its toggle is optional. Mirror that with our own setting. The capture
-        // render must still draw so the FBO is not left blank.
-        if (recorder.isRecording() && recorder.hidePreview()) {
-            return;
-        }
         GJBaseGameLayer::visit();
     }
 };
@@ -1011,44 +979,5 @@ class $modify(PlayerDeathHook, PlayerObject) {
         }
 #endif
         PlayerObject::playerDestroyed(noEffects);
-    }
-};
-
-class $modify(ShaderLayerHook, ShaderLayer) {
-    static void onModify(auto& self) {
-        auto const name = "ShaderLayer::visit";
-
-        // Apply the capture-only Y-flip as the innermost visit hook, after
-        // other mods have finished adjusting the shader layer's transform. The
-        // flip then wraps only the original draw, so scaling/transform fixes
-        // compose instead of being overwritten. Optional EclipseMenu anchor;
-        // absent is normal and leaves Priority::Last in place.
-        if (!self.setHookPriorityPre(name, Priority::Last)) {
-            log::warn("Failed to set {} hook priority", name);
-        }
-        (void)self.setHookPriorityAfterPre(name, "eclipse.eclipse-menu");
-    }
-
-    void visit() {
-        // The legacy double-render path uses an inverted-Y projection so the
-        // bottom-up glReadPixels rows come out upright. Shader layers draw
-        // their own fullscreen quad and ignore that projection, so they must be
-        // flipped for the FBO render only. The single-render path renders with
-        // the normal projection and flips in the NV12 conversion instead, so
-        // no shader-layer flip is needed there. isCapturing() is set by a scope
-        // guard around the FBO render, so the normal on-screen visit is left
-        // alone.
-        auto& recorder = Recorder::get();
-        if (!recorder.singleRender() && recorder.isCapturing()) {
-            // Preserve any scale/transform another visit hook established;
-            // negating it keeps their composition intact instead of assuming
-            // the layer was at scale 1.
-            float const originalScaleY = getScaleY();
-            setScaleY(-originalScaleY);
-            ShaderLayer::visit();
-            setScaleY(originalScaleY);
-            return;
-        }
-        ShaderLayer::visit();
     }
 };

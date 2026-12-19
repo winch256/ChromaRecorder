@@ -11,13 +11,13 @@ Use the small **REC** button at the top-left of a level's info screen to launch 
 * **Output resolution**: always matches the game's real framebuffer size; there is no manual override.
 * **Record Game Audio** (on by default): captures the final FMOD mix as stereo float PCM and muxes it into lossless 32-bit FLAC.
 * **Automatic Stop**: **Wait for Music End** (on by default) waits for the end-screen delay and for the background music channel to stop; turn it off to stop as soon as the delay expires.
-* **Advanced**: frame queue depth, async PBO readback, and opt-in timing logs.
+* **Preview at Capture Rate**: optional; repeats the last rendered frame between capture ticks to lower preview load on high-refresh displays. Off by default.
+* **Advanced**: frame queue depth, asynchronous PBO readback, and opt-in timing logs.
 * **CQP Quality (-global_quality)**: constant quality from 1-51; lower means higher quality.
 * **Async Depth (-async_depth)**: encoder parallelism from 1-64.
 * **B-frame Depth (-b_depth)**: compression/speed tradeoff from 1-4.
 * **Keyframe Interval (seconds)**: converted to ffmpeg `-g` using Output FPS.
 * **Tile Layout (-tiles)**: optional `2x1`, `2x2`, or `4x2`; `Auto` omits the option. Tile groups stay internal at 1.
-* **Hide Game Preview While Capturing**: optional; off by default.
 
 ## Requirements
 

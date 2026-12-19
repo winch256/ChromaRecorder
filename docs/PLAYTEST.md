@@ -204,9 +204,7 @@ Job fields:
 | `record.output` / `record.outputDirectory` | Override the output file/directory; accepts Unix, `Z:\`, or `C:\` paths |
 | `record.ffmpegPath` / `record.device` | Override runtime paths; accepts Unix, `Z:\`, or `C:\` paths |
 | `record.ipcPort` | Override the helper IPC port |
-| `record.hidePreview` | Hide the game preview during capture |
-| `record.singleRender` | Override the single-render setting; omit to use the mod's saved/default path |
-| `record.previewAtCaptureRate` | Override the preview-at-capture-rate setting; omit to use the mod's saved/default path |
+| `record.previewAtCaptureRate` | Override the preview-at-capture-rate setting; omit to use the mod's saved/default path. `record.singleRender` and `record.hidePreview` are rejected because neither has a capture-path alternative. |
 | `actions` | Timed in-game actions |
 | `end.mode` | `stopAfterFrames`, `stopAfterSeconds`, `onLevelComplete`, `onDeath`, `quit`, `abort`, `recorderStop` |
 | `end.frames` / `end.seconds` | Stop threshold for the fixed modes |
@@ -321,7 +319,8 @@ These are embedded strings, not uploaded online levels, so no save file or
 `auto_death` inserts the spike `1,8,2,300,3,15;` after the first object, so it
 respawns repeatedly until the harness stops. `auto_shader` inserts the grayscale
 trigger (object `2919`, strength key `176`) into the corridor, so a captured
-frame exercises the `ShaderLayer` orientation hook.
+frame exercises shader-layer rendering through the normal projection and the
+NV12 conversion flip.
 
 Notes:
 

@@ -218,8 +218,6 @@ void writeReport() {
         {"audio", g_state.settings.audioEnabled},
         {"queueDepth", static_cast<int64_t>(g_state.settings.queueDepth)},
         {"forceTps", g_state.settings.forceTps},
-        {"hidePreview", g_state.settings.hidePreview},
-        {"singleRender", g_state.settings.singleRender},
         {"previewAtCaptureRate", g_state.settings.previewAtCaptureRate},
         {"quality", static_cast<int64_t>(g_state.settings.quality)},
         {"asyncDepth", static_cast<int64_t>(g_state.settings.asyncDepth)},
@@ -520,10 +518,18 @@ bool parseJob(std::string const& text, Job& job, std::string& error) {
     job.overrides.endscreenSeconds = std::clamp(jsonDouble(record, "endscreenSeconds", 1.0), 0.0, 30.0);
     job.overrides.autoStopOnMusic = jsonBool(record, "autoStopOnMusic", false);
     job.overrides.forceTps = jsonBool(record, "forceTps", false);
-    job.overrides.hidePreview = jsonBool(record, "hidePreview", false);
-    // These two stay unset unless the case asks explicitly, so the normal
-    // matrix exercises the mod's saved/default capture path.
-    job.overrides.singleRender = jsonOptionalBool(record, "singleRender");
+    if (record.isObject() && record.contains("singleRender")) {
+        error = "record.singleRender is no longer supported: the recorder always "
+                "uses the single-render capture pipeline";
+        return false;
+    }
+    if (record.isObject() && record.contains("hidePreview")) {
+        error = "record.hidePreview is no longer supported: recordings always "
+                "present the game preview";
+        return false;
+    }
+    // Stays unset unless the case asks explicitly, so the normal matrix
+    // exercises the mod's saved/default preview policy.
     job.overrides.previewAtCaptureRate = jsonOptionalBool(record, "previewAtCaptureRate");
     job.overrides.tileLayout = jsonString(record, "tiles", "Auto");
 
