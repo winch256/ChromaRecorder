@@ -276,7 +276,7 @@ arc::Future<arc::Result<>> AsyncIpc::finish(uint32_t frames, uint64_t audioSampl
         co_return arc::Err(std::string("helper sent an invalid final status"));
     }
     // The helper may have chosen a different storage name while the video was
-    // buffered in RAM. Prefer the path it actually wrote.
+    // buffered in temporary storage. Prefer the path it actually wrote.
     if (status.pathLength > 0 && status.pathLength <= sizeof(status.path)) {
         m_outputPath.assign(status.path, status.pathLength);
     }

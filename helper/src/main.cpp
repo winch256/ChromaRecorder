@@ -9,6 +9,7 @@
 #include <netinet/in.h>
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -21,6 +22,8 @@
 #include <thread>
 #include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
@@ -72,6 +75,7 @@ struct Options {
     uint32_t tileRows = 0;       // -tiles rows; 0 = auto
     uint32_t tileGroups = 1;     // -tile_groups
     std::string output;
+    std::string tempDir = "/dev/shm";
     std::string log;
     std::string ffmpeg = "/usr/bin/ffmpeg";
     std::string device = "/dev/dri/renderD128";
@@ -188,6 +192,9 @@ bool parseArgs(int argc, char** argv, Options& out) {
         } else if (key == "--output") {
             if (!next(i)) return false;
             out.output = argv[i];
+        } else if (key == "--temp-dir") {
+            if (!next(i)) return false;
+            out.tempDir = argv[i];
         } else if (key == "--log") {
             if (!next(i)) return false;
             out.log = argv[i];
@@ -210,9 +217,10 @@ bool parseArgs(int argc, char** argv, Options& out) {
             std::fprintf(stderr,
                 "usage: vaapi-recorder-helper --port N --audio-port N --token N "
                 "--width N --height N --fps N --global-quality N --async-depth N "
-                "--b-depth N --gop N --output PATH [--tiles CxR] [--tile-groups N] "
+                "--b-depth N --gop N --output PATH [--temp-dir DIR] [--tiles CxR] [--tile-groups N] "
                 "[--codec N] [--ffmpeg PATH] [--device PATH] [--debug-timing] "
                 "[--watchdog-seconds N] [--log PATH]\n"
+                "  temp-dir:       temporary buffer directory; default /dev/shm\n"
                 "  global-quality: 1-51 CQP value (0 means unset)\n"
                 "  async-depth:    1-64\n"
                 "  b-depth:        1-4\n"
@@ -235,6 +243,7 @@ bool parseArgs(int argc, char** argv, Options& out) {
     if ((out.tileColumns == 0) != (out.tileRows == 0)) return false;
     if (out.tileGroups == 0 || out.tileGroups > 16) return false;
     if (out.output.size() >= sizeof(Ack{}.path)) return false;
+    if (out.tempDir.empty() || out.tempDir.front() != '/') return false;
 
     return out.port != 0 && out.audioPort != 0 && out.audioPort != out.port &&
            out.token != 0 && out.width != 0 && out.height != 0 &&
@@ -402,10 +411,12 @@ std::string uniquePath(const std::string& requested) {
     return requested;
 }
 
-struct RamAttempt {
+constexpr const char* kTempPrefix = "vaapi-recorder-";
+
+struct TempAttempt {
     std::string video;
     std::string audio;   // raw f32le PCM until the final mux
-    std::string mixed;   // video + FLAC, still in RAM
+    std::string mixed;   // video + FLAC, still temporary
     std::string log;
 };
 
@@ -415,7 +426,7 @@ void removePath(const std::string& path) {
     std::filesystem::remove(path, ec);
 }
 
-void clearRamAttempt(RamAttempt& attempt) {
+void clearAttempt(TempAttempt& attempt) {
     removePath(attempt.video);
     removePath(attempt.audio);
     removePath(attempt.mixed);
@@ -426,20 +437,62 @@ void clearRamAttempt(RamAttempt& attempt) {
     attempt.log.clear();
 }
 
-/// mkstemp gives us a unique, file-descriptor-backed path in tmpfs.
-bool makeRamAttempt(RamAttempt& attempt, bool audioEnabled, std::string& error) {
-    char name[] = "/dev/shm/vaapi-recorder-XXXXXX";
-    int fd = ::mkstemp(name);
+/// mkstemp gives us a unique, file-descriptor-backed path in the selected
+/// temporary directory (tmpfs by default, or the output folder in Storage mode).
+bool makeAttempt(TempAttempt& attempt, const std::string& tempDir,
+                 bool audioEnabled, std::string& error) {
+    namespace fs = std::filesystem;
+    std::string pattern = (fs::path(tempDir) / (std::string(kTempPrefix) + "XXXXXX")).string();
+    std::vector<char> name(pattern.begin(), pattern.end());
+    name.push_back('\0');
+    int fd = ::mkstemp(name.data());
     if (fd < 0) {
-        error = errorMessage("mkstemp in /dev/shm");
+        error = errorMessage("mkstemp in " + tempDir);
         return false;
     }
     ::close(fd);
-    attempt.video = name;
-    attempt.audio = audioEnabled ? name + std::string(".pcm") : std::string();
-    attempt.mixed = audioEnabled ? name + std::string(".mux.mp4") : std::string();
+    attempt.video = name.data();
+    attempt.audio = audioEnabled ? attempt.video + std::string(".pcm") : std::string();
+    attempt.mixed = audioEnabled ? attempt.video + std::string(".mux.mp4") : std::string();
     attempt.log = attempt.video + ".log";
     return true;
+}
+
+/// Removes stale helper buffers left behind by a crashed session. Only the
+/// helper's own prefix is touched, and only files older than 24 hours so a
+/// concurrently running session's buffers are never removed.
+void cleanupStaleAttempts(const std::string& tempDir) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::directory_iterator it(tempDir, fs::directory_options::skip_permission_denied, ec);
+    if (ec) return;
+    const auto now = fs::file_time_type::clock::now();
+    const auto cutoff = now - std::chrono::hours(24);
+    int removed = 0;
+    for (const auto& entry : it) {
+        std::error_code entryEc;
+        if (!entry.is_regular_file(entryEc) || entryEc) continue;
+        const auto filename = entry.path().filename().string();
+        if (filename.rfind(kTempPrefix, 0) != 0) continue;
+        const auto writeTime = entry.last_write_time(entryEc);
+        if (entryEc || writeTime >= cutoff) continue;
+        entryEc.clear();
+        if (fs::remove(entry.path(), entryEc) && !entryEc) ++removed;
+    }
+    if (removed > 0) {
+        logLine("info", "removed " + std::to_string(removed) +
+                            " stale temporary file(s) from " + tempDir);
+    }
+}
+
+/// Best-effort check used to turn a late ffmpeg failure into a clear storage
+/// full message. A tiny remaining margin is treated as full.
+bool temporaryStorageFull(const std::string& tempDir) {
+    struct statvfs info {};
+    if (::statvfs(tempDir.c_str(), &info) != 0) return false;
+    const unsigned long long available =
+        static_cast<unsigned long long>(info.f_bavail) * static_cast<unsigned long long>(info.f_frsize);
+    return available < 1024ull * 1024ull;
 }
 
 /// State shared by the video loop and the dedicated PCM reader thread.
@@ -458,6 +511,7 @@ struct SharedAudioState {
     uint64_t writtenSamples = 0; // guarded by mutex
     uint64_t staleSamples = 0;   // guarded by mutex
     uint64_t gapSamples = 0;     // guarded by mutex
+    std::atomic<int> writeErrno{0};
 };
 
 void closeSharedPcm(SharedAudioState& audio) {
@@ -470,7 +524,7 @@ bool openSharedPcm(const std::string& path, SharedAudioState& audio, std::string
     closeSharedPcm(audio);
     int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0) {
-        error = errorMessage("open RAM audio buffer");
+        error = errorMessage("open temporary audio buffer");
         return false;
     }
     std::lock_guard<std::mutex> lock(audio.mutex);
@@ -508,7 +562,10 @@ bool writePcmChunk(SharedAudioState& audio, uint32_t generation, uint64_t sample
         // silence, because that would alter the captured mix.
         audio.gapSamples += sampleIndex - expected;
     }
-    if (audio.fd < 0 || !writeAll(audio.fd, data, size)) return false;
+    if (audio.fd < 0 || !writeAll(audio.fd, data, size)) {
+        audio.writeErrno.store(errno != 0 ? errno : EIO, std::memory_order_release);
+        return false;
+    }
     audio.expectedSample.store(sampleIndex + frames, std::memory_order_release);
     audio.writtenSamples += frames;
     return true;
@@ -595,7 +652,7 @@ void audioReader(int client, int videoClient, const Handshake& videoHandshake,
         }
         if (!writePcmChunk(audio, header.generation, header.sampleIndex,
                            payload.data(), payload.size(), sampleBytes)) {
-            logLine("error", "failed to buffer PCM in RAM");
+            logLine("error", "failed to buffer PCM in temporary storage");
             audio.failed.store(true, std::memory_order_release);
             if (videoClient >= 0) ::shutdown(videoClient, SHUT_RDWR);
             break;
@@ -623,7 +680,7 @@ bool copyFileExclusive(const std::string& source, const std::string& destination
                        std::string& error) {
     int input = ::open(source.c_str(), O_RDONLY);
     if (input < 0) {
-        error = errorMessage("open RAM video");
+        error = errorMessage("open temporary video");
         return false;
     }
 
@@ -640,7 +697,7 @@ bool copyFileExclusive(const std::string& source, const std::string& destination
         ssize_t got = ::read(input, buffer.data(), buffer.size());
         if (got < 0) {
             if (errno == EINTR) continue;
-            error = errorMessage("read RAM video");
+            error = errorMessage("read temporary video");
             ok = false;
             break;
         }
@@ -662,7 +719,7 @@ bool copyLogFile(const std::string& source, const std::string& destination,
                  std::string& error) {
     std::ifstream input(source, std::ios::binary);
     if (!input) {
-        error = "cannot open RAM ffmpeg log";
+        error = "cannot open temporary ffmpeg log";
         return false;
     }
     std::ofstream output(destination, std::ios::binary | std::ios::trunc);
@@ -679,22 +736,54 @@ bool copyLogFile(const std::string& source, const std::string& destination,
     return true;
 }
 
-/// Copies the RAM-encoded video to storage only after ffmpeg finalized it.
-bool publishVideo(const std::string& ramVideo, const std::string& requested,
+/// Publishes one temp file to its final name without overwriting anything.
+/// On the same filesystem this is an atomic hard-link plus unlink (no copy and
+/// no extra space); on another filesystem or filesystems without hard links it
+/// falls back to an exclusive streaming copy.
+bool moveOrCopyExclusive(const std::string& source, const std::string& destination,
+                         std::string& error) {
+    if (::link(source.c_str(), destination.c_str()) == 0) {
+        // Temp files are created private (0600); published recordings keep the
+        // same readable-by-owner/group/others mode as the copy path.
+        if (::chmod(destination.c_str(), 0644) != 0) {
+            logLine("warn", errorMessage("chmod published video"));
+        }
+        if (::unlink(source.c_str()) != 0) {
+            // The final link is already complete; leftover temp files are
+            // removed by clearAttempt(). Do not fail the publish over cleanup.
+            logLine("warn", errorMessage("unlink temporary file after publish"));
+        }
+        return true;
+    }
+    const int linkErrno = errno;
+    if (linkErrno == EEXIST) {
+        error = errorMessage("publish final video");
+        return false;
+    }
+    if (linkErrno == EXDEV || linkErrno == EPERM || linkErrno == EOPNOTSUPP ||
+        linkErrno == EMLINK || linkErrno == ENOSYS || linkErrno == EINVAL) {
+        return copyFileExclusive(source, destination, error);
+    }
+    error = errorMessage("publish final video");
+    return false;
+}
+
+/// Publishes the finalized temporary video to storage.
+bool publishVideo(const std::string& tempVideo, const std::string& requested,
                   std::string& finalPath, std::string& error) {
     if (!ensureParent(requested, error)) return false;
 
     for (int attempt = 0; attempt < 100; ++attempt) {
         auto candidate = uniquePath(requested);
-        std::string copyError;
-        if (copyFileExclusive(ramVideo, candidate, copyError)) {
+        std::string publishError;
+        if (moveOrCopyExclusive(tempVideo, candidate, publishError)) {
             finalPath = candidate;
             return true;
         }
 
         std::error_code ec;
         if (!std::filesystem::exists(candidate, ec) && !ec) {
-            error = copyError;
+            error = publishError;
             return false;
         }
         // Someone created the name between uniquePath() and open(); try _N.
@@ -749,13 +838,15 @@ bool startEncoder(const Options& opt, const Handshake& handshake,
     }
 
     if (child == 0) {
+        // Temporary encoded video and ffmpeg log are private to the user.
+        ::umask(0077);
         if (pipeFd[0] != STDIN_FILENO) {
             ::dup2(pipeFd[0], STDIN_FILENO);
             ::close(pipeFd[0]);
         }
         ::close(pipeFd[1]);
 
-        int logFd = ::open(logPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        int logFd = ::open(logPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
         if (logFd >= 0) {
             ::dup2(logFd, STDERR_FILENO);
             ::close(logFd);
@@ -792,8 +883,10 @@ bool startEncoder(const Options& opt, const Handshake& handshake,
             args.push_back(std::to_string(opt.tileGroups));
         }
         args.push_back("-an");
-        args.push_back("-movflags");
-        args.push_back("+faststart");
+        // No +faststart here: this is an intermediate file that muxAudio reads
+        // locally. Faststart rewrites the entire file at EOF, which for a long
+        // Storage recording can exceed the graceful-stop timeout; the final
+        // mux below still writes a faststart-playable MP4.
         args.push_back("-f");
         args.push_back("mp4");
         args.push_back("-y");
@@ -863,9 +956,9 @@ int stopEncoder(EncoderProcess& encoder, bool discard) {
     return waitForEncoder(encoder, discard ? 5000 : 15000);
 }
 
-/// Muxes the finalized RAM-only video with the buffered PCM into a second
-/// RAM file. Keeping this separate avoids a two-pipe ffmpeg deadlock while
-/// both inputs are still being written.
+/// Muxes the finalized temporary video with the buffered PCM into a second
+/// temporary file. Keeping this separate avoids a two-pipe ffmpeg deadlock
+/// while both inputs are still being written.
 int muxAudio(const Options& opt, const Handshake& handshake,
              const std::string& video, const std::string& audio,
              const std::string& output, const std::string& logPath,
@@ -877,12 +970,14 @@ int muxAudio(const Options& opt, const Handshake& handshake,
     }
 
     if (child == 0) {
+        // The temporary muxed MP4 and ffmpeg log are private to the user.
+        ::umask(0077);
         int devNull = ::open("/dev/null", O_RDONLY);
         if (devNull >= 0) {
             ::dup2(devNull, STDIN_FILENO);
             ::close(devNull);
         }
-        int logFd = ::open(logPath.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+        int logFd = ::open(logPath.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);
         if (logFd >= 0) {
             ::dup2(logFd, STDERR_FILENO);
             ::close(logFd);
@@ -914,7 +1009,19 @@ int muxAudio(const Options& opt, const Handshake& handshake,
 
     int status = 0;
     bool killed = false;
-    if (!reapWithTimeout(child, 60000, status, killed)) {
+    // Scale the timeout with the temporary video size: final muxing copies the
+    // whole video once (and +faststart shifts it again). A fixed 60 s timeout
+    // is too short for multi-gigabyte long recordings on slower disks. Use a
+    // conservative 20 MiB/s floor plus 60 s for FLAC encoding and startup.
+    uint64_t videoBytes = 0;
+    {
+        std::error_code sizeEc;
+        videoBytes = std::filesystem::file_size(video, sizeEc);
+        if (sizeEc) videoBytes = 0;
+    }
+    const uint64_t scaledMs = 60000ull + (videoBytes / (20ull * 1024ull * 1024ull)) * 1000ull;
+    const int timeoutMs = static_cast<int>(std::min<uint64_t>(scaledMs, 24ull * 60ull * 60ull * 1000ull));
+    if (!reapWithTimeout(child, timeoutMs, status, killed)) {
         error = killed ? "mux process timed out and was killed"
                        : errorMessage("waitpid for mux");
         return -1;
@@ -961,7 +1068,7 @@ struct Session {
     std::string statusPath;
     int client = -1;
     int audioClient = -1;
-    RamAttempt ram;
+    TempAttempt buffers;
     SharedAudioState audioState;
     std::thread audioThread;
     std::thread watchdogThread;
@@ -1015,7 +1122,7 @@ struct Session {
             audioClient = -1;
         }
         closeSharedPcm(audioState);
-        clearRamAttempt(ram);
+        clearAttempt(buffers);
         if (client >= 0) {
             ::close(client);
             client = -1;
@@ -1063,7 +1170,7 @@ struct Session {
             ensureParent(diagnosticPath, ignored);
             auto diagnosticLog = diagnosticPath + ".ffmpeg.log";
             std::string logCopyError;
-            copyLogFile(ram.log, diagnosticLog, logCopyError);
+            copyLogFile(buffers.log, diagnosticLog, logCopyError);
             if (!reason.empty()) reason += "; see " + diagnosticLog;
             else reason = "see " + diagnosticLog;
             writeStatus(diagnosticPath + ".status.json", false, frameCount, ffmpegExit, reason);
@@ -1093,6 +1200,15 @@ int run(const Options& opt) {
         writeStatus(session.statusPath, false, 0, -1, "cannot create output directory");
         return 1;
     }
+    std::error_code tempEc;
+    std::filesystem::create_directories(opt.tempDir, tempEc);
+    if (tempEc) {
+        logLine("error", "cannot create temporary directory " + opt.tempDir + ": " + tempEc.message());
+        writeStatus(session.statusPath, false, 0, -1,
+                    "cannot create temporary directory " + opt.tempDir + ": " + tempEc.message());
+        return 1;
+    }
+    cleanupStaleAttempts(opt.tempDir);
 
     ::signal(SIGPIPE, SIG_IGN);
 
@@ -1169,23 +1285,25 @@ int run(const Options& opt) {
     }
 
     session.audioEnabled = handshake.audioSampleRate != 0;
-    std::string ramError;
-    if (!makeRamAttempt(session.ram, session.audioEnabled, ramError)) {
+    std::string bufferError;
+    if (!makeAttempt(session.buffers, opt.tempDir, session.audioEnabled, bufferError)) {
         if (canceledBeforeAck()) return 1;
-        logLine("error", "RAM buffer failed: " + ramError);
+        logLine("error", "temporary buffer failed: " + bufferError);
         sendAck(session.client, kAckRejected, {});
-        writeStatus(session.statusPath, false, 0, -1, "RAM buffer failed: " + ramError);
+        writeStatus(session.statusPath, false, 0, -1, "temporary buffer failed: " + bufferError);
         return 1;
     }
-    if (session.audioEnabled && !openSharedPcm(session.ram.audio, session.audioState, ramError)) {
+    if (session.audioEnabled &&
+        !openSharedPcm(session.buffers.audio, session.audioState, bufferError)) {
         if (canceledBeforeAck()) return 1;
-        logLine("error", "RAM audio buffer failed: " + ramError);
+        logLine("error", "temporary audio buffer failed: " + bufferError);
         sendAck(session.client, kAckRejected, {});
-        writeStatus(session.statusPath, false, 0, -1, "RAM audio buffer failed: " + ramError);
+        writeStatus(session.statusPath, false, 0, -1,
+                    "temporary audio buffer failed: " + bufferError);
         return 1;
     }
     logLine("info", "buffering " + std::string(session.audioEnabled ? "video and audio" : "video") +
-                        " in RAM at " + session.ram.video);
+                        " in " + opt.tempDir + " at " + session.buffers.video);
 
     if (!sendAck(session.client, kAckAccepted, session.plannedOutput)) {
         if (canceledBeforeAck()) return 1;
@@ -1266,7 +1384,7 @@ int run(const Options& opt) {
                         ", gop " + std::to_string(handshake.gop) +
                         ", tiles " + tiles + ", audio " + audioInfo + ")");
 
-    if (!startEncoder(opt, handshake, session.ram.video, session.ram.log, session.encoder)) {
+    if (!startEncoder(opt, handshake, session.buffers.video, session.buffers.log, session.encoder)) {
         return session.failAfterAck("could not start ffmpeg", Outcome::EncoderError, -1);
     }
 
@@ -1319,7 +1437,7 @@ int run(const Options& opt) {
             session.audioState.paused.store(true, std::memory_order_release);
             stopEncoder(session.encoder, true);
             closeSharedPcm(session.audioState);
-            clearRamAttempt(session.ram);
+            clearAttempt(session.buffers);
 
             if (opt.testFailRestart) {
                 logLine("error", "test-fail-restart: simulating restart failure");
@@ -1330,18 +1448,19 @@ int run(const Options& opt) {
             }
 
             std::string restartError;
-            if (!makeRamAttempt(session.ram, session.audioEnabled, restartError)) {
-                logLine("error", "failed to allocate RAM buffer after discard: " + restartError);
+            if (!makeAttempt(session.buffers, opt.tempDir, session.audioEnabled, restartError)) {
+                logLine("error", "failed to allocate temporary buffer after discard: " + restartError);
                 sendAck(session.client, kAckRejected, {});
                 session.outcome = Outcome::EncoderError;
-                session.reason = "failed to allocate RAM buffer after discard: " + restartError;
+                session.reason = "failed to allocate temporary buffer after discard: " + restartError;
                 break;
             }
-            if (session.audioEnabled && !openSharedPcm(session.ram.audio, session.audioState, restartError)) {
-                logLine("error", "failed to reset RAM audio buffer: " + restartError);
+            if (session.audioEnabled &&
+                !openSharedPcm(session.buffers.audio, session.audioState, restartError)) {
+                logLine("error", "failed to reset temporary audio buffer: " + restartError);
                 sendAck(session.client, kAckRejected, {});
                 session.outcome = Outcome::EncoderError;
-                session.reason = "failed to reset RAM audio buffer: " + restartError;
+                session.reason = "failed to reset temporary audio buffer: " + restartError;
                 break;
             }
             if (session.audioEnabled) {
@@ -1357,7 +1476,7 @@ int run(const Options& opt) {
             session.outcome = Outcome::StreamError;
             session.reason.clear();
 
-            if (!startEncoder(opt, handshake, session.ram.video, session.ram.log, session.encoder)) {
+            if (!startEncoder(opt, handshake, session.buffers.video, session.buffers.log, session.encoder)) {
                 logLine("error", "failed to restart ffmpeg after discard");
                 sendAck(session.client, kAckRejected, {});
                 session.outcome = Outcome::EncoderError;
@@ -1465,7 +1584,13 @@ int run(const Options& opt) {
         }
         if (session.audioState.failed.load(std::memory_order_acquire)) {
             session.outcome = Outcome::StreamError;
-            if (session.reason.empty()) session.reason = "audio stream transfer failed";
+            if (session.reason.empty()) {
+                if (session.audioState.writeErrno.load(std::memory_order_acquire) == ENOSPC) {
+                    session.reason = "temporary storage full while buffering PCM in " + opt.tempDir;
+                } else {
+                    session.reason = "audio stream transfer failed";
+                }
+            }
         }
         if (session.ffmpegExit != 0) {
             if (session.outcome == Outcome::StreamError && session.reason.empty()) {
@@ -1474,7 +1599,13 @@ int run(const Options& opt) {
                 session.outcome = Outcome::EncoderError;
             }
             if (session.reason.empty()) {
-                session.reason = "ffmpeg exited with code " + std::to_string(session.ffmpegExit);
+                const std::string exitReason =
+                    "ffmpeg exited with code " + std::to_string(session.ffmpegExit);
+                if (temporaryStorageFull(opt.tempDir)) {
+                    session.reason = "temporary storage full in " + opt.tempDir + ": " + exitReason;
+                } else {
+                    session.reason = exitReason;
+                }
             } else {
                 session.reason += "; ffmpeg exited with code " + std::to_string(session.ffmpegExit);
             }
@@ -1524,8 +1655,8 @@ int run(const Options& opt) {
     const auto muxStart = SteadyClock::now();
     if (ok && session.audioEnabled) {
         std::string muxError;
-        int muxExit = muxAudio(opt, handshake, session.ram.video, session.ram.audio,
-                               session.ram.mixed, session.ram.log, muxError);
+        int muxExit = muxAudio(opt, handshake, session.buffers.video, session.buffers.audio,
+                               session.buffers.mixed, session.buffers.log, muxError);
         if (muxExit != 0) {
             ok = false;
             session.outcome = Outcome::EncoderError;
@@ -1533,7 +1664,14 @@ int run(const Options& opt) {
                 ? "audio mux exited with code " + std::to_string(muxExit)
                 : muxError + "; audio mux exited with code " + std::to_string(muxExit);
         } else {
-            logLine("info", "muxed PCM into RAM file " + session.ram.mixed);
+            logLine("info", "muxed PCM into temporary file " + session.buffers.mixed);
+            // The encoded video and raw PCM are no longer needed. Removing
+            // them now keeps peak temp usage down, especially when publish
+            // has to fall back to a cross-filesystem copy.
+            removePath(session.buffers.video);
+            removePath(session.buffers.audio);
+            session.buffers.video.clear();
+            session.buffers.audio.clear();
         }
     }
     const auto muxEnd = SteadyClock::now();
@@ -1541,7 +1679,7 @@ int run(const Options& opt) {
     std::string finalPath;
     const auto publishStart = SteadyClock::now();
     if (ok) {
-        const std::string& source = session.audioEnabled ? session.ram.mixed : session.ram.video;
+        const std::string& source = session.audioEnabled ? session.buffers.mixed : session.buffers.video;
         std::string publishError;
         if (!publishVideo(source, session.plannedOutput, finalPath, publishError)) {
             ok = false;
@@ -1565,7 +1703,7 @@ int run(const Options& opt) {
         std::string ignored;
         ensureParent(finalPath, ignored);
         finalLogPath = finalPath + ".ffmpeg.log";
-        if (!copyLogFile(session.ram.log, finalLogPath, logCopyError) && session.reason.empty()) {
+        if (!copyLogFile(session.buffers.log, finalLogPath, logCopyError) && session.reason.empty()) {
             session.reason = logCopyError;
         } else if (!session.reason.empty()) {
             session.reason += "; see " + finalLogPath;

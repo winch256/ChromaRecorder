@@ -541,6 +541,8 @@ bool parseJob(std::string const& text, Job& job, std::string& error) {
     if (!ffmpegPath.empty()) job.overrides.ffmpegPath = ffmpegPath;
     auto device = jsonString(record, "device", "");
     if (!device.empty()) job.overrides.device = device;
+    auto bufferLocation = jsonString(record, "bufferLocation", "");
+    if (!bufferLocation.empty()) job.overrides.bufferLocation = bufferLocation;
     auto port = jsonInt(record, "ipcPort", 0);
     if (port > 0) job.overrides.port = static_cast<uint16_t>(std::clamp<int64_t>(port, 1024, 65535));
 

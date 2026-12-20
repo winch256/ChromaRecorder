@@ -1,6 +1,6 @@
 # Testing Checklist
 
-Run these after each build, and again after changing protocol, capture, or encoder settings. Current coverage includes the protocol v11/session-hardening work (explicit FINAL counts, NV12-only transport), the frame queue, `/dev/shm` buffering, PBO readback, audio-first FMOD/FLAC capture, portable path conversion, bundled-helper packaging, and per-level/recorder state ownership.
+Run these after each build, and again after changing protocol, capture, or encoder settings. Current coverage includes the protocol v11/session-hardening work (explicit FINAL counts, NV12-only transport), the frame queue, `/dev/shm` and Storage-mode buffering, PBO readback, audio-first FMOD/FLAC capture, portable path conversion, bundled-helper packaging, and per-level/recorder state ownership.
 
 For the automated version of the in-game checks using an embedded auto level, see `docs/PLAYTEST.md` and `scripts/playtest/run.sh`.
 
@@ -86,6 +86,7 @@ Additional protocol v11 cases, each with a fresh output path and helper process:
 * `--hung-client`: the client handshakes and then stops sending; the helper aborts within `--watchdog-seconds` and leaves no artifacts.
 * `--final-count-mismatch frames|audio`: the helper rejects the `FINAL`, reports the mismatch, and publishes nothing.
 * `--test-fail-restart --reset-after N`: simulates a helper-side encoder restart failure; the helper exits non-zero without `std::terminate` or a partial MP4.
+* `--temp-dir DIR` (Storage mode): the scripted matrix covers audio and video-only recordings, same-filesystem publishing, cleanup after success and abort, the 24-hour stale-file sweep (fresh files untouched), and rejection of an unusable temp directory. The default `/dev/shm` cases cover the cross-filesystem copy fallback.
 
 Run the whole matrix, including the checks in section 3 that are scripted, with:
 
@@ -124,13 +125,14 @@ under `<bottle>/drive_c/vaapi-recorder-throughput/`.
 The baseline of record, including the measured in-game rows and the full
 throughput table, is retained in the project history.
 
-### RAM buffering check
+### Temporary buffering check (RAM and Storage)
 
 ```sh
 ls /dev/shm/vaapi-recorder-* 2>/dev/null || echo 'no RAM temp files left'
+ls "$OUTPUT_DIR/.vaapi-recorder-tmp"/vaapi-recorder-* 2>/dev/null || echo 'no storage temp files left'
 ```
 
-Expected: no leftover `vaapi-recorder-*` files after the helper exits. While an audio recording is active, `/dev/shm/vaapi-recorder-XXXXXX` (video), `.pcm`, and `.log` should exist; the PCM file grows continuously on the dedicated audio socket, and after video finalization a `.mux.mp4` appears briefly. The helper log must report `PCM buffered: N samples, stale 0, gap 0` for a normal run. No output MP4 should appear in `OUTPUT_DIR` until ffmpeg and the RAM mux both succeed.
+Expected: no leftover `vaapi-recorder-*` files in the temp directory after the helper exits. With **Temporary Buffer Location** = RAM (default), while an audio recording is active `/dev/shm/vaapi-recorder-XXXXXX` (video), `.pcm`, and `.log` should exist, and nothing appears in the output directory until publishing. With Storage, the same four files appear in `<output-directory>/.vaapi-recorder-tmp` instead and `/dev/shm` stays empty; the helper log reports `buffering video and audio in <temp-dir>`. Temporary files are mode `0600`, and the published MP4 is `0644`. The PCM file grows continuously on the dedicated audio socket, and after video finalization a `.mux.mp4` appears briefly. The helper log must report `PCM buffered: N samples, stale 0, gap 0` for a normal run. No output MP4 should appear in `OUTPUT_DIR` until ffmpeg and the mux both succeed.
 
 ### Async IPC wrapper test
 
@@ -325,7 +327,8 @@ preview renders only on capture ticks.
    and no visible sRGB shift.
 7. **Playtest matrix:** run the current cases, especially `auto-shader`,
    `pbo-readback`, `pbo-queue1-audio`, `queue-depth-1`, `death-discard`,
-   `manual-restart`, `quit-abort`, `abort-mid-recording`, and `flat-audio`.
+   `manual-restart`, `quit-abort`, `abort-mid-recording`, `flat-audio`, and
+   `storage-buffer`.
    The harness accepts `record.previewAtCaptureRate` and rejects a job carrying
    `record.singleRender` or `record.hidePreview` instead of silently ignoring
    either request.

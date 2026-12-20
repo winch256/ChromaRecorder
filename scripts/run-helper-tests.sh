@@ -244,6 +244,61 @@ else
     fail "reset-path-failure" "helper exit $RESET_CODE; see $HELPER_LOG"
 fi
 
+# --- Storage-backed temporary buffers --------------------------------------
+STORAGE_TMP="$OUTDIR/tmp-storage-$STAMP"
+mkdir -p "$STORAGE_TMP"
+# Stale crash debris older than 24h is swept; a fresh file is left alone.
+touch -d '2 days ago' "$STORAGE_TMP/vaapi-recorder-stale-old"
+: > "$STORAGE_TMP/vaapi-recorder-fresh-keep"
+
+STORAGE_AUDIO_OUT="$OUTDIR/storage-audio-$STAMP.mp4"
+launch_helper "$STORAGE_AUDIO_OUT" 640 360 20 4 1 120 0x0 --temp-dir "$STORAGE_TMP"
+run_client "$STORAGE_AUDIO_OUT" 640 360 120 20 4 1 120 0x0 >/dev/null
+check_success "storage-audio" "$STORAGE_AUDIO_OUT" 120
+STORAGE_LEFTOVERS="$(find "$STORAGE_TMP" -maxdepth 1 -name 'vaapi-recorder-*' ! -name 'vaapi-recorder-fresh-keep' -print)"
+if [ -z "$STORAGE_LEFTOVERS" ] \
+    && [ ! -e "$STORAGE_TMP/vaapi-recorder-stale-old" ] \
+    && [ -e "$STORAGE_TMP/vaapi-recorder-fresh-keep" ] \
+    && [ -f "$STORAGE_AUDIO_OUT" ] \
+    && grep -q 'muxed PCM into temporary file' "$HELPER_LOG"; then
+    pass "storage-cleanup-and-stale-sweep"
+else
+    fail "storage-cleanup-and-stale-sweep" "leftovers: $STORAGE_LEFTOVERS"
+fi
+rm -f "$STORAGE_TMP/vaapi-recorder-fresh-keep"
+
+STORAGE_VIDEO_OUT="$OUTDIR/storage-video-$STAMP.mp4"
+launch_helper "$STORAGE_VIDEO_OUT" 640 360 20 4 1 120 0x0 --temp-dir "$STORAGE_TMP"
+run_client "$STORAGE_VIDEO_OUT" 640 360 120 20 4 1 120 0x0 --no-audio >/dev/null
+check_success "storage-video" "$STORAGE_VIDEO_OUT" 120
+
+STORAGE_ABORT_OUT="$OUTDIR/storage-abort-$STAMP.mp4"
+launch_helper "$STORAGE_ABORT_OUT" 640 360 20 4 1 120 0x0 --temp-dir "$STORAGE_TMP"
+run_client "$STORAGE_ABORT_OUT" 640 360 120 20 4 1 120 0x0 --abort >/dev/null
+check_abort "storage-abort" "$STORAGE_ABORT_OUT"
+STORAGE_ABORT_LEFTOVERS="$(find "$STORAGE_TMP" -maxdepth 1 -name 'vaapi-recorder-*' -print)"
+if [ -z "$STORAGE_ABORT_LEFTOVERS" ]; then
+    pass "storage-abort-cleanup"
+else
+    fail "storage-abort-cleanup" "$STORAGE_ABORT_LEFTOVERS"
+fi
+
+# An unusable temporary directory is rejected before accept.
+BAD_TEMP_FILE="$OUTDIR/not-a-dir-$STAMP"
+: > "$BAD_TEMP_FILE"
+BAD_TEMP_OUT="$OUTDIR/bad-temp-$STAMP.mp4"
+launch_helper "$BAD_TEMP_OUT" 640 360 20 4 1 120 0x0 --temp-dir "$BAD_TEMP_FILE"
+wait_helper 30
+BAD_TEMP_CODE=$?
+if [ "$BAD_TEMP_CODE" -eq 1 ] \
+    && [ ! -e "$BAD_TEMP_OUT" ] \
+    && grep -q 'cannot create temporary directory' "$HELPER_LOG"; then
+    pass "invalid-temp-dir-rejected"
+else
+    fail "invalid-temp-dir-rejected" "helper exit $BAD_TEMP_CODE; see $HELPER_LOG"
+fi
+rm -f "$BAD_TEMP_FILE" "$BAD_TEMP_OUT.status.json"
+
 # --- Invalid settings rejected before recording ----------------------------
 if "${HELPER_CMD[@]}" \
     --port 1 --audio-port 2 --token 1 --width 640 --height 360 --fps 60 \

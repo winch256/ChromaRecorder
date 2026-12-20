@@ -118,6 +118,17 @@ bool prepareRecorderPaths(RecorderSettings& settings, std::string& error) {
         return false;
     }
 
+    if (settings.tempDir.empty()) {
+        error = "Temporary directory is empty.";
+        return false;
+    }
+    if (!convert(settings.tempDir, "Temporary directory")) return false;
+    auto tempDirectory = requireSandboxDirectory(settings.tempDir, "Temporary directory");
+    if (tempDirectory.isErr()) {
+        error = tempDirectory.unwrapErr();
+        return false;
+    }
+
     if (!settings.sessionLog.empty()) {
         if (!convert(settings.sessionLog, "Session log")) return false;
     }
@@ -1643,6 +1654,7 @@ arc::Future<> Recorder::runLifecycleAsync(std::shared_ptr<Session> session) {
     launch.ffmpegPath = session->settings.ffmpegPath;
     launch.device = session->settings.device;
     launch.output = session->settings.output;
+    launch.tempDir = session->settings.tempDir;
     launch.sessionLog = session->settings.sessionLog;
     launch.port = session->settings.port;
     launch.audioPort = session->settings.audioPort;

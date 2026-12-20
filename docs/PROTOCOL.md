@@ -36,7 +36,8 @@ leaving the commit rule unchanged.
 
 Pixel format and codec are not negotiated in v11: every video payload is NV12
 (`width * height * 3/2` bytes: Y plane then interleaved UV plane) and AV1
-(`av1_vaapi`) is the only encoder. Tile groups likewise travel on the helper's
+(`av1_vaapi`) is the only encoder. Tile groups and the temporary buffer
+directory (`--temp-dir`, default `/dev/shm`) likewise travel on the helper's
 argv, not the wire.
 
 ## Message layouts
@@ -105,11 +106,10 @@ a previously captured payload.
 Control messages are zero-size unless noted:
 
 - `kResetFrameIndex`: followed by `u32 generation` (`size == 4`). Discards the
-  current attempt, restarts ffmpeg, clears RAM buffers, and returns a fresh `Ack`
-  with the next planned path. Video index and audio sample index restart at 0.
+  current attempt, restarts ffmpeg, clears temporary buffers, and returns a fresh
+  `Ack` with the next planned path. Video index and audio sample index restart at 0.
 - `kAbortFrameIndex`: zero-size. Discards the whole session; the helper kills
-  ffmpeg, removes `/dev/shm` artifacts, and exits without publishing or writing a
-  status file.
+  ffmpeg, removes temporary artifacts (from `/dev/shm` or the storage temp directory), and exits without publishing or writing a status file.
 - `kFinalFrameIndex`: followed by a `FinishRequest` payload (`size == 12`). This is
   the only message that may commit a recording. The helper drains, validates the
   expected counts, finalizes, muxes, publishes, writes status, and sends
@@ -145,9 +145,9 @@ only when `frames` matches the frames it actually wrote to the encoder and
 | `3` | `Abort` | discard the whole session |
 
 `sampleIndex` is a frame count (not bytes) from the start of the current attempt.
-The helper writes received PCM to a `/dev/shm` file, drops stale generation or
-already-written samples, records forward gaps without padding silence, and never
-resamples. In v9 the audio `Final` carries the final sample count in `sampleIndex`;
+The helper writes received PCM to a file in the selected temporary directory
+(`/dev/shm` by default), drops stale generation or already-written samples,
+records forward gaps without padding silence, and never resamples. In v9 the audio `Final` carries the final sample count in `sampleIndex`;
 `size` must be `0`.
 
 ### FinalStatus — 1304 bytes (video connection, after final)
@@ -165,35 +165,39 @@ resamples. In v9 the audio `Final` carries the final sample count in `sampleInde
 | `path` | `char[1024]` | actual published path, null-terminated |
 
 The path in `FinalStatus` is authoritative: the helper may have picked a different
-`_N` name while the recording was buffered in RAM.
+`_N` name while the recording was buffered in temporary storage.
 
 ## Connection and session flow (v11)
 
-1. Helper validates argv, creates the output directory, plans the first output path,
-   binds the video listener on `127.0.0.1:ipc-port`, and waits up to 20 s for a
-   client.
+1. Helper validates argv, creates the output and temporary directories, sweeps
+   stale `vaapi-recorder-*` temp files older than 24 hours, plans the first output
+   path, binds the video listener on `127.0.0.1:ipc-port`, and waits up to 20 s
+   for a client.
 2. Mod connects the video socket, sends `Handshake`, and reads `Ack`.
-3. Helper creates the `/dev/shm` video/PCM buffers and sends the accepted `Ack`.
+3. Helper creates the video/PCM buffers in the selected temporary directory
+   (`/dev/shm` by default, or `<output-dir>/.vaapi-recorder-tmp` from `--temp-dir`) and sends the
+   accepted `Ack`.
 4. Helper opens the PCM listener only after the video handshake. It waits up to 20 s
    for the audio client while also watching the video socket for an early abort
    (any early video payload is treated as canceled).
 5. Mod connects the PCM socket, sends `AudioHandshake`, and reads `Ack`.
-6. Helper starts ffmpeg (NV12 rawvideo on stdin → VAAPI AV1 in `/dev/shm`:
-   a pure `hwupload`, no CPU pixel-format conversion).
+6. Helper starts ffmpeg (NV12 rawvideo on stdin → VAAPI AV1 in the temporary
+   directory: a pure `hwupload`, no CPU pixel-format conversion).
 7. Mod streams video frames and sample-indexed PCM continuously. The mod gates the
    PCM worker until the first real video frame and clears the ring at the producer's
    current head, so audio sample 0 matches video frame 0. Audio is the clock; video
    may duplicate frames but PCM is never padded, dropped, or resampled after the
    gate opens.
 8. On death/respawn the mod sends `kResetFrameIndex` + generation on video and a
-   `Reset` on audio. The helper pauses audio, kills ffmpeg, clears the RAM files,
-   resets the PCM buffer, restarts ffmpeg, and acks a new planned path.
+   `Reset` on audio. The helper pauses audio, kills ffmpeg, clears the temporary
+   files, resets the PCM buffer, restarts ffmpeg, and acks a new planned path.
 9. On stop the mod sends `FinishRequest` under `kFinalFrameIndex` on video and
    `Final` with the final sample index on audio. The helper closes ffmpeg stdin,
    waits for it with a bounded timeout, joins the audio reader, validates both
    counts, muxes FLAC
-   by sample timing (no `-shortest`), copies the MP4 to storage, writes status, and
-   sends `FinalStatus`. A missing `FINAL`, EOF, timeout, signal, or count mismatch
+   by sample timing (no `-shortest`), removes the intermediate video/PCM, publishes
+   the MP4 to storage (same-filesystem move when possible, otherwise exclusive
+   copy), writes status, and sends `FinalStatus`. A missing `FINAL`, EOF, timeout, signal, or count mismatch
    is an abort: nothing is published.
 10. On abort the mod sends `kAbortFrameIndex` (and `Abort` on audio). The helper
     kills ffmpeg, removes artifacts, and exits without publishing.

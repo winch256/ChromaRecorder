@@ -1113,6 +1113,7 @@ def verify(
                     )
 
     helper_log = None
+    helper_text = ""
     if report and report.get("helperLog"):
         helper_log = Path(report["helperLog"])
     elif setup_info.get("outputPath"):
@@ -1175,6 +1176,22 @@ def verify(
                     "helper log has no discard",
                     "discarding attempt after" not in helper_text,
                 )
+
+    if verify_cfg.get("requireStorageBuffer"):
+        storage_tmp = result_dir / ".vaapi-recorder-tmp"
+        storage_leftovers = sorted(
+            str(path) for path in storage_tmp.glob("vaapi-recorder-*")
+        ) if storage_tmp.is_dir() else []
+        checks.add(
+            "helper buffered in storage temp directory",
+            ".vaapi-recorder-tmp" in helper_text and "buffering " in helper_text,
+            helper_text[-300:],
+        )
+        checks.add(
+            "no storage temp leftovers",
+            not storage_leftovers,
+            ", ".join(storage_leftovers),
+        )
 
     checks.add("no leftover helper process", not cleanup_info.get("leftover_helpers"),
                str(cleanup_info.get("leftover_helpers")))

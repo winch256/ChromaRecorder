@@ -46,6 +46,9 @@ struct RecorderSettings : StreamSettings {
     std::string helperPath;
     std::string ffmpegPath;
     std::string device;
+    /// Directory for the helper's temporary video/PCM/mux files. "/dev/shm"
+    /// for RAM mode, or a storage folder when Storage buffering is selected.
+    std::string tempDir;
     /// Optional helper-side session log. Empty leaves the normal installs
     /// untouched; the playtest harness points this at the result directory.
     std::string sessionLog;

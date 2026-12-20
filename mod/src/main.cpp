@@ -392,6 +392,21 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
             recordPathError("Output directory", converted.unwrapErr());
         }
     }
+
+    // Temporary buffers default to RAM (/dev/shm). Storage mode writes them to
+    // a hidden folder beside the resolved output file, so publishing is a
+    // same-filesystem move and the temp folder follows Output Directory.
+    settings.tempDir = "/dev/shm";
+    auto bufferLocation = overrides.bufferLocation.value_or(stringSetting("buffer-location"));
+    if (bufferLocation == "Storage" && !settings.output.empty()) {
+        auto slash = settings.output.find_last_of('/');
+        if (slash == std::string::npos) {
+            recordPathError("Temporary directory", "cannot derive it from the output path");
+        } else {
+            auto parent = slash == 0 ? std::string() : settings.output.substr(0, slash);
+            settings.tempDir = parent + "/.vaapi-recorder-tmp";
+        }
+    }
     return settings;
 }
 
