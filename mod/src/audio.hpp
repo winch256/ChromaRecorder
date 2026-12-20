@@ -40,6 +40,12 @@ public:
     uint32_t sampleRate() const { return m_sampleRate; }
     uint32_t channels() const { return m_channels; }
     uint64_t producedFrames() const { return m_head.load(std::memory_order_acquire); }
+    /// Frames published since the last clear() attempt boundary.
+    uint64_t attemptProducedFrames() const {
+        const uint64_t head = m_head.load(std::memory_order_acquire);
+        const uint64_t start = m_attemptStartFrame.load(std::memory_order_acquire);
+        return head >= start ? head - start : 0;
+    }
     uint64_t consumedFrames() const { return m_tail.load(std::memory_order_acquire); }
     uint64_t droppedFrames() const { return m_dropped.load(std::memory_order_relaxed); }
     uint64_t peakPendingFrames() const { return m_peak.load(std::memory_order_relaxed); }
@@ -51,6 +57,7 @@ private:
     uint32_t m_capacity = 0;
     std::atomic<uint64_t> m_head{0};          // producer: next frame to write
     std::atomic<uint64_t> m_tail{0};          // consumer: next frame to read
+    std::atomic<uint64_t> m_attemptStartFrame{0}; // producer: last clear() head snapshot
     std::atomic<uint64_t> m_clearTarget{0};   // producer snapshots m_head here
     std::atomic<uint64_t> m_clearRequest{0};  // producer increments after target
     std::atomic<uint64_t> m_clearApplied{0};  // consumer acknowledges
@@ -69,6 +76,15 @@ public:
                std::string& error);
     void stop();
 
+    /// Enables/disables pause-and-step lockstep. Disabling immediately unpauses
+    /// the master channel group if lockstep paused it.
+    void setLockstepActive(bool active);
+    /// Unpauses the master channel group once simulation time has caught up
+    /// with the attempt-relative captured audio time.
+    void syncToSimulationTime(float simTimeSeconds);
+    /// Unpauses the master channel group if lockstep paused it.
+    void unpauseIfNeeded();
+
 private:
     AudioCapture() = default;
 
@@ -82,8 +98,10 @@ private:
     );
 
     std::atomic<AudioQueue*> m_queue{nullptr};
+    std::atomic<bool> m_lockstepActive{false};
+    std::atomic<bool> m_pausedByLockstep{false};
+    std::atomic<FMOD::ChannelGroup*> m_master{nullptr};
     FMOD::System* m_system = nullptr;
-    FMOD::ChannelGroup* m_master = nullptr;
     FMOD::DSP* m_dsp = nullptr;
 };
 

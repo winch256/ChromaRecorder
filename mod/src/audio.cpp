@@ -76,6 +76,7 @@ bool AudioQueue::reset(uint32_t sampleRate, uint32_t channels, std::string& erro
     m_capacity = static_cast<uint32_t>(capacity);
     m_head.store(0, std::memory_order_release);
     m_tail.store(0, std::memory_order_release);
+    m_attemptStartFrame.store(0, std::memory_order_release);
     m_clearTarget.store(0, std::memory_order_release);
     m_clearRequest.store(0, std::memory_order_release);
     m_clearApplied.store(0, std::memory_order_release);
@@ -88,8 +89,9 @@ void AudioQueue::clear() {
     // Snapshot the producer position now. Only the consumer moves m_tail, but
     // the producer owns m_head, so this marks the exact sample where a new
     // attempt begins without discarding audio published after the clear.
-    m_clearTarget.store(m_head.load(std::memory_order_relaxed),
-                        std::memory_order_relaxed);
+    const uint64_t snapshot = m_head.load(std::memory_order_relaxed);
+    m_clearTarget.store(snapshot, std::memory_order_relaxed);
+    m_attemptStartFrame.store(snapshot, std::memory_order_release);
     m_clearRequest.fetch_add(1, std::memory_order_release);
 }
 
@@ -201,6 +203,20 @@ FMOD_RESULT F_CALL AudioCapture::process(FMOD_DSP_STATE* dspState, unsigned int 
         fillChunk(chunk, *input, offset, frames, queue->channels());
         queue->write(chunk, frames);
     }
+
+    auto& capture = get();
+    if (capture.m_lockstepActive.load(std::memory_order_acquire)) {
+        if (auto* master = capture.m_master.load(std::memory_order_acquire)) {
+            master->setPaused(true);
+            capture.m_pausedByLockstep.store(true, std::memory_order_release);
+            // If lockstep was disabled while this callback was running, undo
+            // the pause so FMOD is never left paused outside gameplay.
+            if (!capture.m_lockstepActive.load(std::memory_order_acquire)) {
+                master->setPaused(false);
+                capture.m_pausedByLockstep.store(false, std::memory_order_release);
+            }
+        }
+    }
     return FMOD_OK;
 }
 
@@ -273,8 +289,10 @@ bool AudioCapture::start(AudioQueue* queue, uint32_t& sampleRate, uint32_t& chan
     }
 
     m_system = engine->m_system;
-    m_master = master;
+    m_master.store(master, std::memory_order_release);
     m_dsp = dsp;
+    m_lockstepActive.store(false, std::memory_order_release);
+    m_pausedByLockstep.store(false, std::memory_order_release);
     sampleRate = static_cast<uint32_t>(rate);
     channels = channelCount;
 
@@ -284,12 +302,42 @@ bool AudioCapture::start(AudioQueue* queue, uint32_t& sampleRate, uint32_t& chan
 }
 
 void AudioCapture::stop() {
+    m_lockstepActive.store(false, std::memory_order_release);
+    auto* master = m_master.load(std::memory_order_acquire);
+    // Unpause before detaching the DSP and dropping m_master so every stop,
+    // cancel, abort, quit, or failure path leaves game audio playing.
+    if (master) master->setPaused(false);
+    m_pausedByLockstep.store(false, std::memory_order_release);
     m_queue.store(nullptr, std::memory_order_release);
-    if (m_master && m_dsp) m_master->removeDSP(m_dsp);
+    if (master && m_dsp) master->removeDSP(m_dsp);
     if (m_dsp) m_dsp->release();
     m_system = nullptr;
-    m_master = nullptr;
+    m_master.store(nullptr, std::memory_order_release);
     m_dsp = nullptr;
+}
+
+void AudioCapture::setLockstepActive(bool active) {
+    m_lockstepActive.store(active, std::memory_order_release);
+    if (!active) unpauseIfNeeded();
+}
+
+void AudioCapture::unpauseIfNeeded() {
+    if (!m_pausedByLockstep.exchange(false, std::memory_order_acq_rel)) return;
+    if (auto* master = m_master.load(std::memory_order_acquire)) {
+        master->setPaused(false);
+    }
+}
+
+void AudioCapture::syncToSimulationTime(float simTimeSeconds) {
+    auto* queue = m_queue.load(std::memory_order_acquire);
+    if (!queue || queue->sampleRate() == 0) return;
+
+    const double songTime =
+        static_cast<double>(queue->attemptProducedFrames()) /
+        static_cast<double>(queue->sampleRate());
+    if (static_cast<double>(simTimeSeconds) >= songTime) {
+        unpauseIfNeeded();
+    }
 }
 
 } // namespace vaapi_recorder

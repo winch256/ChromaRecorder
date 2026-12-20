@@ -425,17 +425,17 @@ history for the historical A/B numbers (golden-frame
 * Force-TPS on/off cases (`force-tps-on`, `force-tps-off`) still pass. Compare
   frame count and duration against the previous release before accepting a
   hook-priority change.
-* With EclipseMenu installed, enable Speedhack (for example 2x) and TPS Bypass,
-  then record and stop normally. The video must track simulation time (its
-  gameplay segment should match a no-speedhack run), finish cleanly, and leave
-  no stuck accumulator. Audio is captured in real time, so at Speedhack ≠ 1 the
-  audio track will be shorter than the video (about half at 2x) and the
-  music-end wait tail is longer in simulation time; treat that as the known
-  clock-model limitation, not a hook-ordering failure. FPS Bypass at the monitor
-  refresh rate (for example 180) is a constant and does not change
-  simulation-time capture. Do not run EclipseMenu's internal recorder at the
-  same time: both recorders rewrite scheduler `dt`, and ordering can only make
-  that deterministic, not compatible.
+* With EclipseMenu installed, enable Speedhack and TPS Bypass, then record and
+  stop normally. The video must track simulation time (its gameplay segment
+  should match a no-speedhack run), finish cleanly, and leave no stuck
+  accumulator. Normal and slow speedhacks (`<= 1x`) now use FMOD lockstep, so
+  video and audio durations match and the song stays at normal speed and
+  aligned; fast speedhacks (`> 1x`, for example 2x) remain deferred and still
+  produce audio shorter than the video. FPS Bypass at the monitor refresh rate
+  (for example 180) is a constant and does not change simulation-time capture.
+  Do not run EclipseMenu's internal recorder at the same time: both recorders
+  rewrite scheduler `dt`, and ordering can only make that deterministic, not
+  compatible.
 * Check the documented order in `docs/ARCHITECTURE.md`: scheduler first,
   `GJBaseGameLayer::update` last, `GJBaseGameLayer::visit` handing the active
   level to the recorder's render/present path, and PlayLayer/PlayerObject

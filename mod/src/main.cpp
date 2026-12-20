@@ -29,6 +29,7 @@
 #include <string_view>
 #include <utility>
 
+#include "audio.hpp"
 #include "recorder.hpp"
 #include "recording_session.hpp"
 #include "sandbox_path.hpp"
@@ -715,10 +716,12 @@ class $modify(GameLayerHook, GJBaseGameLayer) {
         vaapi_recorder::playtest::onGameUpdate(dt);
 #endif
         if (!Recorder::get().isRecording() || m_gameState.m_currentProgress <= 0) {
+            AudioCapture::get().setLockstepActive(false);
             GJBaseGameLayer::update(dt);
             return;
         }
 
+        AudioCapture::get().setLockstepActive(true);
         auto* fields = m_fields.self();
         float endscreen = static_cast<float>(Recorder::get().endscreenSeconds());
         bool autoStopOnMusic = Recorder::get().autoStopOnMusic();
@@ -749,6 +752,7 @@ class $modify(GameLayerHook, GJBaseGameLayer) {
         float fps = static_cast<float>(std::max<uint32_t>(1, Recorder::get().fps()));
         float timewarp = std::max(0.0001f, m_gameState.m_timeWarp);
         fields->m_totalTime += dt;
+        AudioCapture::get().syncToSimulationTime(fields->m_totalTime);
 
         float frameDt = 1.f / fps * timewarp;
         float time = fields->m_totalTime + fields->m_extraTime - fields->m_lastFrameTime;
@@ -803,6 +807,7 @@ GameLayerHook::Fields* layerFields(GJBaseGameLayer* layer) {
 }
 
 void resetLayerCaptureTiming(GJBaseGameLayer* layer) {
+    AudioCapture::get().setLockstepActive(false);
     if (auto* fields = layerFields(layer)) {
         fields->m_levelDone = false;
         fields->m_popupShown = false;

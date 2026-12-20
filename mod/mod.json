@@ -5,7 +5,7 @@
   },
   "id": "wing.vaapi-recorder",
   "name": "VAAPI Recorder",
-  "version": "v0.13.0",
+  "version": "v0.14.0",
   "developer": "wing",
   "description": "Records Geometry Dash on Wine with a native AV1 VAAPI helper and optional FMOD audio capture.",
   "tags": ["utility", "offline"],

@@ -532,8 +532,9 @@ the helper writes no sidecar. The harness records the path in `report.json` as
   EclipseMenu or another internal recorder. The automated matrix runs without
   third-party mods installed; use the compatibility checks in `docs/TESTING.md`.
   A one-time EclipseMenu 1.10.2 pass across all eight force-TPS/speedhack/TPS
-  combinations was completed; the Speedhack audio/video clock divergence is the
-  known limitation documented in `docs/ARCHITECTURE.md`.
+  combinations was completed. Slow speedhacks (`<= 1x`) now use FMOD lockstep;
+  fast speedhack audio/video divergence remains the known limitation documented
+  in `docs/ARCHITECTURE.md`.
 * Other GPUs, drivers, Wine/Bottles versions, and network conditions.
 
 Golden-frame comparison downsamples a configured video frame to RGB and checks its

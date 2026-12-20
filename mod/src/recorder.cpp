@@ -2094,6 +2094,7 @@ void Recorder::discardFrames() {
     session->audioDiscardRequested.store(true, std::memory_order_release);
     session->queue.requestDiscard();
     session->audio.clear();
+    AudioCapture::get().unpauseIfNeeded();
     session->captured.store(0, std::memory_order_release);
 }
 
