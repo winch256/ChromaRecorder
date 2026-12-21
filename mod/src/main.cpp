@@ -46,7 +46,8 @@ namespace {
 void notify(std::string const& text, geode::NotificationIcon icon) {
 #ifdef VAAPI_PLAYTEST
     auto iconName = icon == geode::NotificationIcon::Success ? "success" :
-        icon == geode::NotificationIcon::Error ? "error" : "info";
+        icon == geode::NotificationIcon::Error ? "error" :
+        icon == geode::NotificationIcon::Warning ? "warning" : "info";
     vaapi_recorder::playtest::onNotification(text, iconName);
 #endif
     geode::queueInMainThread([text, icon] {
@@ -567,6 +568,16 @@ $on_mod(Loaded) {
 #ifdef VAAPI_PLAYTEST
             vaapi_recorder::playtest::onRecorderError(error);
 #endif
+            return geode::ListenerResult::Propagate;
+        })
+    );
+
+    s_recorderListeners.push_back(
+        RecordingOverloadedEvent().listen([](uint32_t, uint32_t) {
+            notify(
+                "Encoder overloaded; try lower FPS, resolution, or quality.",
+                geode::NotificationIcon::Warning
+            );
             return geode::ListenerResult::Propagate;
         })
     );

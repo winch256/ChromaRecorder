@@ -39,6 +39,9 @@ struct RecordingStoppedEvent
 
 struct RecordingFailedEvent : geode::Event<RecordingFailedEvent, bool(std::string message)> {};
 
+struct RecordingOverloadedEvent
+    : geode::Event<RecordingOverloadedEvent, bool(uint32_t queueFullCount, uint32_t windowTicks)> {};
+
 struct RecordingStateChangedEvent
     : geode::Event<RecordingStateChangedEvent, bool(RecorderState oldState, RecorderState newState)> {};
 
@@ -221,6 +224,8 @@ private:
     void reportError(std::string const& error);
     void reportCompletion(bool ok, std::string message, std::string path);
     void reportStarted();
+    void reportOverload(uint32_t queueFullCount, uint32_t windowTicks);
+    void recordQueueOutcome(Session& session, bool queueFull);
     void logFrameStats(Session const& session, uint32_t sent) const;
 
     std::unique_ptr<RenderTexture> m_renderTexture;

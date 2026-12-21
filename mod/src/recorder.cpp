@@ -149,6 +149,7 @@ struct Recorder::Session {
     arc::Notify audioDoneNotify;
     std::atomic<uint32_t> captured{0};
     std::atomic<uint32_t> duplicated{0};
+    std::atomic<uint32_t> queueFullDuplicates{0};
     std::atomic<uint32_t> dropped{0};
     // Audio has its own sample clock and IPC worker. These atomics coordinate
     // attempt resets, errors, and finalization with the video worker.
@@ -203,6 +204,12 @@ struct Recorder::Session {
     uint64_t pboCopies = 0;
     uint64_t pboCopyFailures = 0;
     uint64_t pboNoFree = 0;
+
+    // Encoder overload detection window, main-thread only. Resets on attempt
+    // discard so the live warning toast fires at most once per attempt.
+    uint32_t overloadWindowTicks = 0;
+    uint32_t overloadWindowQueueFull = 0;
+    bool overloadWarned = false;
 };
 
 void FrameQueue::notifyWaiters() {
@@ -1275,14 +1282,48 @@ void Recorder::reportStarted() {
     });
 }
 
+void Recorder::reportOverload(uint32_t queueFullCount, uint32_t windowTicks) {
+    geode::queueInMainThread([this, queueFullCount, windowTicks] {
+        if (m_state.load(std::memory_order_acquire) == RecorderState::Recording) {
+            RecordingOverloadedEvent().send(queueFullCount, windowTicks);
+        }
+    });
+}
+
+void Recorder::recordQueueOutcome(Session& session, bool queueFull) {
+    if (session.overloadWarned) return;
+
+    ++session.overloadWindowTicks;
+    if (queueFull) {
+        ++session.overloadWindowQueueFull;
+    }
+
+    const uint32_t windowTicks = std::max<uint32_t>(1u, session.settings.fps);
+    const uint32_t threshold = std::max<uint32_t>(3u, windowTicks / 20u);
+    if (session.overloadWindowQueueFull >= threshold) {
+        session.overloadWarned = true;
+        geode::log::warn(
+            "Encoder overloaded: {} queue-full duplicate frames in {} ticks",
+            session.overloadWindowQueueFull, session.overloadWindowTicks
+        );
+        reportOverload(session.overloadWindowQueueFull, session.overloadWindowTicks);
+        return;
+    }
+    if (session.overloadWindowTicks >= windowTicks) {
+        session.overloadWindowTicks = 0;
+        session.overloadWindowQueueFull = 0;
+    }
+}
+
 void Recorder::logFrameStats(Session const& session, uint32_t sent) const {
     geode::log::debug(
-        "Frame handoff: sent {} (captured {}, duplicated {}, dropped {}); "
+        "Frame handoff: sent {} (captured {}, duplicated {}, queue-full {}, dropped {}); "
         "audio: {} Hz/{} ch, sent {} samples, produced {}, consumed {}, "
         "ring peak {}, dropped {}",
         sent,
         session.captured.load(std::memory_order_relaxed),
         session.duplicated.load(std::memory_order_relaxed),
+        session.queueFullDuplicates.load(std::memory_order_relaxed),
         session.dropped.load(std::memory_order_relaxed),
         session.settings.audioSampleRate,
         session.settings.audioChannels,
@@ -1973,6 +2014,7 @@ void Recorder::flushPendingFrames() {
             // reserve() already queued the duplicate marker.
             m_renderTexture->dropPbo(pbo);
             session->duplicated.fetch_add(1, std::memory_order_relaxed);
+            session->queueFullDuplicates.fetch_add(1, std::memory_order_relaxed);
             continue;
         }
 
@@ -2096,6 +2138,9 @@ void Recorder::discardFrames() {
     session->audio.clear();
     AudioCapture::get().unpauseIfNeeded();
     session->captured.store(0, std::memory_order_release);
+    session->overloadWindowTicks = 0;
+    session->overloadWindowQueueFull = 0;
+    session->overloadWarned = false;
 }
 
 bool Recorder::harvestCompletedFrame(Session& session) {
@@ -2127,6 +2172,8 @@ bool Recorder::harvestCompletedFrame(Session& session) {
             // reserve() queued the duplicate marker because the queue is full.
             m_renderTexture->dropPbo(ready);
             session.duplicated.fetch_add(1, std::memory_order_relaxed);
+            session.queueFullDuplicates.fetch_add(1, std::memory_order_relaxed);
+            recordQueueOutcome(session, true);
             queued = true;
         } else {
             const auto copyBegin = timing ? Clock::now() : Clock::time_point{};
@@ -2139,6 +2186,7 @@ bool Recorder::harvestCompletedFrame(Session& session) {
                 session.queue.publish(slot, slotGeneration);
                 if (timing) session.publish.record(Clock::now() - publishBegin);
                 session.captured.fetch_add(1, std::memory_order_relaxed);
+                recordQueueOutcome(session, false);
                 if (timing) {
                     double expectedFirstFrame = -1.0;
                     session.firstFrameMs.compare_exchange_strong(
