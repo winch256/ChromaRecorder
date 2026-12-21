@@ -108,6 +108,13 @@ std::string sanitizeLevelName(std::string value) {
     return result;
 }
 
+uint32_t encoderPresetFromSetting(std::string const& value) {
+    if (value == "Speed") return static_cast<uint32_t>(protocol::EncoderPreset::Speed);
+    if (value == "Quality") return static_cast<uint32_t>(protocol::EncoderPreset::Quality);
+    if (value == "High Quality") return static_cast<uint32_t>(protocol::EncoderPreset::HighQuality);
+    return static_cast<uint32_t>(protocol::EncoderPreset::Balance);
+}
+
 uint32_t evenDimension(float value) {
     auto rounded = std::clamp<int64_t>(std::lround(value), 2, 4096);
     // NV12 needs even dimensions. Wine can report 1081 for a 1080-pixel
@@ -240,6 +247,11 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
     settings.quality = overrides.quality
         ? std::clamp<uint32_t>(*overrides.quality, 1, 51)
         : quality;
+    settings.preset = overrides.preset.value_or(
+        encoderPresetFromSetting(stringSetting("encoder-preset"))
+    );
+    settings.preEncode = overrides.preEncode.value_or(boolSetting("pre-encode"));
+    settings.vbaq = overrides.vbaq.value_or(boolSetting("vbaq"));
     // Users choose seconds; the wire protocol carries frames for ffmpeg -g.
     auto keyframeSeconds = std::clamp(
         overrides.keyframeSeconds.value_or(doubleSetting("keyframe-seconds")), 0.5, 10.0

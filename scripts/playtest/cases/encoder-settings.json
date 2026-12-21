@@ -1,0 +1,35 @@
+{
+  "id": "encoder-settings",
+  "level": { "embedded": "auto_flat" },
+  "record": {
+    "audio": false,
+    "fps": 60,
+    "quality": 20,
+    "gop": 120,
+    "preset": "Quality",
+    "preEncode": true,
+    "vbaq": true,
+    "queueDepth": 3,
+    "forceTps": true,
+    "endscreenSeconds": 1.0,
+    "autoStopOnMusic": false
+  },
+  "actions": [],
+  "end": { "mode": "stopAfterFrames", "frames": 120 },
+  "timeoutSeconds": 120,
+  "_verify": {
+    "outcome": "stopped",
+    "reason": "stopAfterFrames",
+    "audio": false,
+    "fps": 60,
+    "requireCompletedLevel": false,
+    "requireStatus": true,
+    "discards": 0,
+    "minDurationSeconds": 1.5,
+    "maxDurationSeconds": 4.5,
+    "expectedStatusFrames": 120,
+    "statusFrameTolerance": 5,
+    "helperLogMarkers": ["preset Quality, pre-encode on, vbaq on, compression_level 29"],
+    "logMarkers": ["PLAYTEST stopping reason=stopAfterFrames"]
+  }
+}

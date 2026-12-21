@@ -6,7 +6,7 @@
 namespace vaapi_recorder::protocol {
 
 constexpr uint32_t kMagic = 0x57415231;        // "WAR1"
-constexpr uint32_t kVersion = 12;              // v12: remove encoder-tuning fields (see docs/PROTOCOL.md)
+constexpr uint32_t kVersion = 13;              // v13: add encoder preset/pre-encode/VBAQ (see docs/PROTOCOL.md)
 constexpr uint8_t kAckAccepted = 1;
 constexpr uint8_t kAckRejected = 0;
 constexpr uint32_t kFinalFrameIndex = 0xFFFFFFFFu;
@@ -25,6 +25,13 @@ enum class AudioMessageType : uint32_t {
     Abort = 3,  // discard the whole session
 };
 
+enum class EncoderPreset : uint32_t {
+    Speed = 0,
+    Balance = 1,
+    Quality = 2,
+    HighQuality = 3,
+};
+
 #pragma pack(push, 1)
 struct Handshake {
     uint32_t magic = kMagic;
@@ -37,8 +44,12 @@ struct Handshake {
     uint32_t gop = 120;           // -g, derived from output FPS + keyframe seconds
     uint32_t audioSampleRate = 0; // 0 disables audio; otherwise PCM sample rate
     uint32_t audioChannels = 0;   // 2 when audio is enabled
+    uint32_t preset = static_cast<uint32_t>(EncoderPreset::Balance);
+    uint8_t preEncode = 1;        // 0/1
+    uint8_t vbaq = 1;             // 0/1
+    uint8_t reserved[2] = {};
 };
-static_assert(sizeof(Handshake) == 44, "Handshake must be exactly 44 bytes");
+static_assert(sizeof(Handshake) == 52, "Handshake must be exactly 52 bytes");
 
 struct FrameHeader {
     uint32_t size = 0;

@@ -34,14 +34,14 @@ import sys
 import time
 
 MAGIC = 0x57415231
-VERSION = 12
+VERSION = 13
 CODEC_AV1 = 2
 FINAL_FRAME_INDEX = 0xFFFFFFFF
 STATUS_MAGIC = 0x57415354
 
 # magic, version, token, width, height, fps, quality, gop, audio rate,
-# audio channels
-HANDSHAKE_FMT = "<IIQ" + "I" * 7
+# audio channels, preset, pre-encode, vbaq, reserved
+HANDSHAKE_FMT = "<IIQ" + "I" * 8 + "BB2s"
 FRAME_FMT = "<II"
 FINISH_REQUEST_FMT = "<IQ"
 ACK_FMT = "<B3sI1024s"
@@ -163,6 +163,9 @@ def main() -> int:
     parser.add_argument("--frames", type=int, default=240)
     parser.add_argument("--quality", type=int, default=20)
     parser.add_argument("--gop", type=int, default=120)
+    parser.add_argument("--preset", type=int, default=1)
+    parser.add_argument("--pre-encode", type=int, default=1)
+    parser.add_argument("--vbaq", type=int, default=1)
     parser.add_argument("--pattern", choices=["stripes", "noise", "zero"], default="stripes")
     parser.add_argument("--workdir", default=None,
                         help="where the temporary output/log files are kept "
@@ -210,6 +213,8 @@ def main() -> int:
         "--width", str(args.width), "--height", str(args.height),
         "--fps", str(args.fps), "--codec", str(CODEC_AV1),
         "--global-quality", str(args.quality), "--gop", str(args.gop),
+        "--preset", str(args.preset), "--pre-encode", str(args.pre_encode),
+        "--vbaq", str(args.vbaq),
         "--output", output, "--ffmpeg", args.ffmpeg, "--device", args.device,
         "--log", helper_log, "--debug-timing",
     ]
@@ -228,6 +233,7 @@ def main() -> int:
             args.width, args.height, args.fps,
             args.quality, args.gop,
             0, 0,  # audio disabled so the harness measures video only
+            args.preset, args.pre_encode, args.vbaq, b"\0\0",
         )
         sock.sendall(handshake)
         accepted, _, path_length, ack_path = struct.unpack(

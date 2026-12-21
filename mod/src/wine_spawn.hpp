@@ -23,6 +23,9 @@ struct LaunchInfo {
     uint32_t codec = 2; // AV1; argv-only (not a wire field)
     uint32_t quality = 20;
     uint32_t gop = 120;
+    uint32_t preset = static_cast<uint32_t>(protocol::EncoderPreset::Balance);
+    bool preEncode = true;
+    bool vbaq = true;
     bool debugTiming = false;
 };
 

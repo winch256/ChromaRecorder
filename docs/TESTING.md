@@ -1,6 +1,6 @@
 # Testing Checklist
 
-Run these after each build, and again after changing protocol, capture, or encoder settings. Current coverage includes the protocol v12/session-hardening work (explicit FINAL counts, NV12-only transport), the frame queue, `/dev/shm` and Storage-mode buffering, PBO readback, audio-first FMOD/FLAC capture, portable path conversion, bundled-helper packaging, and per-level/recorder state ownership.
+Run these after each build, and again after changing protocol, capture, or encoder settings. Current coverage includes the protocol v13/encoder-control and session-hardening work (explicit FINAL counts, NV12-only transport, packed compression level), the frame queue, `/dev/shm` and Storage-mode buffering, PBO readback, audio-first FMOD/FLAC capture, portable path conversion, bundled-helper packaging, and per-level/recorder state ownership.
 
 For the automated version of the in-game checks using an embedded auto level, see `docs/PLAYTEST.md` and `scripts/playtest/run.sh`.
 
@@ -71,7 +71,7 @@ ffprobe -v error -show_entries \
 
 `codec_name=av1`, `codec_type=video`, `640x360`, `nb_frames=120`, `duration=2.0`; also `codec_name=flac`, `codec_type=audio`, `sample_rate=48000`, `channels=2`, `duration=2.0`. The client generates a 440 Hz sine so audio is easy to identify. The client also verifies the ack path, the final status path over TCP, and that the final file exists on storage.
 
-Additional protocol v12 cases, each with a fresh output path and helper process:
+Additional protocol v13 cases, each with a fresh output path and helper process:
 
 * `--audio-lead`: all PCM is sent before the first video frame. It must still succeed with 96,000 samples and no `gap` in the helper log; this proves audio is not paced by frame index.
 * `--no-audio`: the helper must not open the PCM socket and the MP4 must have no audio stream.
@@ -158,6 +158,7 @@ VAAPI_PLAYTEST=1 ./container/build-mod.sh
 
 * Repeat the self-test with `--global-quality 1 --gop 30`.
 * Repeat with `--global-quality 51 --gop 600`.
+* Confirm the default handshake logs `preset Balance, pre-encode on, vbaq on, compression_level 1` (AMD-recommended, equivalent to 27), and `--preset 2 --pre-encode 1 --vbaq 1` logs `preset Quality, pre-encode on, vbaq on, compression_level 29`. `--preset 0 --pre-encode 0 --vbaq 0` logs `compression_level 0`.
 * Create a dummy existing output file and re-run: both the ack and final status should print a `_2.mp4` path, the new video should be written there, and the original should remain untouched.
 * Confirm no warning like `No quality level set` appears in `<output>.ffmpeg.log` for valid qualities (1-51).
 * Confirm invalid values (e.g. `--global-quality 0`) are rejected by the helper with exit code 2 and a CLI error message.
@@ -199,11 +200,11 @@ With GD running in the bottle, start a recording and check:
 * A `vaapi-recorder-helper` native process exists. The Geode log shows the generated
   `/tmp/vaapi-recorder-launch-<token>.sh` bootstrap path; that script removes
   itself before `exec`ing the helper, so no launch script is left behind.
-* Geode log shows `Recording started ... AV1 CQP ..., gop ..., audio 48000 Hz/2 ch` (or `audio disabled`) and `Audio tap attached: ... s lock-free ring` when audio is enabled.
+* Geode log shows `Recording started ... AV1 CQP ..., gop ..., preset ..., pre-encode ..., vbaq ..., audio 48000 Hz/2 ch` (or `audio disabled`) and `Audio tap attached: ... s lock-free ring` when audio is enabled.
 * The level info screen shows a small **REC** button in the top-left corner, below the back button, without covering level stats or play controls.
 * Stopping produces an in-game "Recording saved: <filename>" notice with the path from `FinalStatus` (not just the earlier ack).
 * `status.json` says `"ok": true`, the MP4 probes as AV1 plus FLAC, and playback contains both picture and game audio.
-* Changing **CQP Quality**, **Keyframe Interval**, or **Record Game Audio** in the Geode settings menu changes the next recording's helper log. Changing **Automatic Stop** or **Extra Seconds After Level End** changes when the Geode log reports the automatic stop. Async depth, B-frame depth, and tile layout are not settings or helper flags; ffmpeg leaves those options unset and uses its defaults.
+* Changing **CQP Quality**, **Encoder Preset**, **Pre-Encode**, **VBAQ**, **Keyframe Interval**, or **Record Game Audio** in the Geode settings menu changes the next recording's Geode or helper log. Changing **Automatic Stop** or **Extra Seconds After Level End** changes when the Geode log reports the automatic stop. Async depth, B-frame depth, and tile layout are not settings or helper flags; ffmpeg leaves those options unset and uses its defaults.
 * No orphan helper remains after GD exits.
 
 ## 5. In-game capture
@@ -417,7 +418,7 @@ history for the historical A/B numbers (golden-frame
 * Mod loads with GD 2.2091 and Geode 6.x in the configured bottle.
 * Settings changes take effect on the next recording without restarting GD.
 * `h264_vaapi`/`hevc_vaapi` are no longer selectable; only AV1 appears in settings and helper validation.
-* Quality/speed presets no longer appear; the direct encoder settings do.
+* Encoder Preset, Pre-Encode, and VBAQ appear alongside the direct CQP/GOP settings and the helper maps them to `-compression_level`; async depth, B-frame depth, and tile layout do not appear.
 * Force-TPS on/off cases (`force-tps-on`, `force-tps-off`) still pass. Compare
   frame count and duration against the previous release before accepting a
   hook-priority change.

@@ -70,6 +70,10 @@ HELPER_LOG=""
 pass() { echo "PASS $1"; PASS=$((PASS + 1)); }
 fail() { echo "FAIL $1${2:+ ($2)}"; FAIL=$((FAIL + 1)); }
 
+# Shared by launch_helper and run_client so both sides send the same encoder
+# settings. The default is the AMD-recommended Balance + pre-encode + VBAQ.
+ENCODER_ARGS=(--preset 1 --pre-encode 1 --vbaq 1)
+
 # Ask the kernel for two unused loopback ports. The sockets close when Python
 # exits; the tiny bind race is acceptable for a local test matrix.
 pick_ports() {
@@ -95,6 +99,7 @@ launch_helper() {
         --port "$PORT" --audio-port "$AUDIO_PORT" --token 123456789 \
         --width "$width" --height "$height" --fps 60 --codec 2 \
         --global-quality "$quality" --gop "$gop" \
+        "${ENCODER_ARGS[@]}" \
         --output "$out" --ffmpeg /usr/bin/ffmpeg \
         --device /dev/dri/renderD128 --debug-timing "$@" \
         >"$HELPER_LOG" 2>&1 &
@@ -108,6 +113,7 @@ run_client() {
         --port "$PORT" --audio-port "$AUDIO_PORT" --token 123456789 \
         --width "$width" --height "$height" --fps 60 --codec 2 \
         --global-quality "$quality" --gop "$gop" \
+        "${ENCODER_ARGS[@]}" \
         --frames "$frames" --audio-rate 48000 --audio-channels 2 \
         --output "$out" "$@"
 }
@@ -191,6 +197,27 @@ run_success_case "double-reset" 60 640 360 120 20 120 --reset-after 30 --reset-a
 run_success_case "double-reset-nv12" 60 640 360 120 20 120 --reset-after 30 --reset-after 60
 run_success_case "extreme-low" 120 640 360 120 1 30
 run_success_case "extreme-high" 120 640 360 120 51 600
+
+run_encoder_case() {
+    local name=$1 expected=$2 width=$3 height=$4 frames=$5 quality=$6 gop=$7
+    local preset=$8 pre=$9 vbaq=${10} marker=${11}
+    ENCODER_ARGS=(--preset "$preset" --pre-encode "$pre" --vbaq "$vbaq")
+    run_success_case "$name" "$expected" "$width" "$height" "$frames" "$quality" "$gop" --no-audio
+    if grep -qF "$marker" "$HELPER_LOG" 2>/dev/null; then
+        pass "$name-compression-level"
+    else
+        fail "$name-compression-level" "missing '$marker' in $HELPER_LOG"
+    fi
+    ENCODER_ARGS=(--preset 1 --pre-encode 1 --vbaq 1)
+}
+run_encoder_case "encoder-speed" 30 640 360 30 20 120 0 0 0 \
+    "preset Speed, pre-encode off, vbaq off, compression_level 0"
+run_encoder_case "encoder-balance" 30 640 360 30 20 120 1 1 1 \
+    "preset Balance, pre-encode on, vbaq on, compression_level 1"
+run_encoder_case "encoder-quality" 30 640 360 30 20 120 2 1 1 \
+    "preset Quality, pre-encode on, vbaq on, compression_level 29"
+run_encoder_case "encoder-high" 30 640 360 30 20 120 3 1 1 \
+    "preset High Quality, pre-encode on, vbaq on, compression_level 31"
 
 # --- Explicit abort: no artifacts ------------------------------------------
 ABORT_OUT="$OUTDIR/abort-$STAMP.mp4"

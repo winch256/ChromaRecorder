@@ -4,13 +4,15 @@ Canonical narrative spec for the mod ↔ helper protocol. The executable source 
 truth is `shared/protocol.hpp`; update both together. `scripts/helper-selftest.py`
 contains an independent client implementation and must stay in sync.
 
-Current version: **v12**. v9 added explicit FINAL counts; v10 added an NV12
+Current version: **v13**. v9 added explicit FINAL counts; v10 added an NV12
 pixel-format handshake flag; v11 removed that flag and other
 constant/redundant fields (codec, tile groups on the wire, the post-handshake
 output path, the audio handshake's rate/channels, and the frame header type);
 v12 removes the encoder-tuning fields (`asyncDepth`, `bDepth`, `tileColumns`,
 `tileRows`) because those settings were removed and the helper leaves the
-corresponding ffmpeg options unset. The commit rule is unchanged.
+corresponding ffmpeg options unset; v13 adds the encoder `preset`, `preEncode`,
+and `vbaq` controls that the helper packs into ffmpeg `-compression_level`.
+The commit rule is unchanged.
 
 ## Transport
 
@@ -28,7 +30,7 @@ corresponding ffmpeg options unset. The commit rule is unchanged.
 | Name | Value | Meaning |
 |---|---:|---|
 | `kMagic` | `0x57415231` (`"WAR1"`) | handshake magic |
-| `kVersion` | `12` | current protocol version |
+| `kVersion` | `13` | current protocol version |
 | `kStatusMagic` | `0x57415354` (`"WAST"`) | final-status magic |
 | `kAckAccepted` | `1` | ack accepted |
 | `kAckRejected` | `0` | ack rejected |
@@ -36,18 +38,19 @@ corresponding ffmpeg options unset. The commit rule is unchanged.
 | `kResetFrameIndex` | `0xFFFFFFFE` | discard attempt, keep session |
 | `kAbortFrameIndex` | `0xFFFFFFFD` | discard everything, end session |
 
-Pixel format and codec are not negotiated in v12: every video payload is NV12
+Pixel format and codec are not negotiated in v13: every video payload is NV12
 (`width * height * 3/2` bytes: Y plane then interleaved UV plane) and AV1
-(`av1_vaapi`) is the only encoder. Encoder tuning options are not sent at all:
-the helper leaves async depth, B-frame depth, and tiling unset so ffmpeg uses
-its defaults. The temporary buffer directory (`--temp-dir`, default `/dev/shm`)
-travels on the helper's argv, not the wire.
+(`av1_vaapi`) is the only encoder. The encoder preset, pre-encode, and VBAQ
+controls travel in the handshake as semantic fields. Async depth, B-frame
+depth, and tiling are not sent at all; the helper leaves those options unset so
+ffmpeg uses its defaults. The temporary buffer directory (`--temp-dir`, default
+`/dev/shm`) travels on the helper's argv, not the wire.
 
 ## Message layouts
 
 All structs are `#pragma pack(1)` and sized by `static_assert`.
 
-### Handshake — 44 bytes (video connection)
+### Handshake — 52 bytes (video connection)
 
 | Field | Type | Notes |
 |---|---|---|
@@ -60,6 +63,16 @@ All structs are `#pragma pack(1)` and sized by `static_assert`.
 | `gop` | `u32` | `-g` in frames, 1–10000 |
 | `audioSampleRate` | `u32` | `0` disables audio; else 8000–192000 |
 | `audioChannels` | `u32` | `0` when disabled; else 1–8 (mod sends 2) |
+| `preset` | `u32` | encoder preset: `0` Speed, `1` Balance, `2` Quality, `3` High Quality (default 1) |
+| `preEncode` | `u8` | `0`/`1`; driver pre-encode pass (default 1) |
+| `vbaq` | `u8` | `0`/`1`; variance-based adaptive quantization (default 1) |
+| `reserved` | `u8[2]` | zero |
+
+`preset`, `preEncode`, and `vbaq` are UI-constrained (preset 0–3, booleans).
+The helper does not reject out-of-range values for these fields; it maps the
+received values with the formula in `docs/COMPRESSION_LEVEL_FORMULA.md` and
+passes `-compression_level` to ffmpeg. The default Balance/on/on combination
+maps to `1` (equivalent to `27`), the AMD-recommended setting.
 
 The helper replies with an `Ack`. The output path is not sent on the wire: the
 helper's argv `--output` value is authoritative. The helper plans a
@@ -167,7 +180,7 @@ records forward gaps without padding silence, and never resamples. In v9 the aud
 The path in `FinalStatus` is authoritative: the helper may have picked a different
 `_N` name while the recording was buffered in temporary storage.
 
-## Connection and session flow (v12)
+## Connection and session flow (v13)
 
 1. Helper validates argv, creates the output and temporary directories, sweeps
    stale `vaapi-recorder-*` temp files older than 24 hours, plans the first output
@@ -211,10 +224,12 @@ artifacts at all; the helper log is the only diagnostic.
 
 The helper rejects a handshake unless: magic/version/token match; dimensions are
 non-zero and even; fps is non-zero; quality is 1–51; GOP is 1–10000; and audio is
-either fully disabled or has a rate in 8000–192000 with 1–8 channels. The audio
-handshake must also match the video handshake's token.
+either fully disabled or has a rate in 8000–192000 with 1–8 channels. The
+`preset`, `preEncode`, and `vbaq` fields are constrained by the mod UI and are
+not range-validated by the helper. The audio handshake must also match the video
+handshake's token.
 
-## Versioning and commit rule (v12)
+## Versioning and commit rule (v13)
 
 Bump `kVersion` for any layout or semantic change; both sides must reject a mismatch.
 
@@ -225,11 +240,14 @@ constant or redundant (`Handshake.flags`, `Handshake.codec`,
 `AudioHandshake.sampleRate`/`channels`, and `FrameHeader.type`); v12 removes
 `Handshake.asyncDepth`, `Handshake.bDepth`, `Handshake.tileColumns`, and
 `Handshake.tileRows` because those settings and helper flags were removed and
-ffmpeg uses its default encoder tuning:
+ffmpeg uses its default encoder tuning; v13 adds `Handshake.preset`,
+`Handshake.preEncode`, `Handshake.vbaq`, and `Handshake.reserved[2]`:
 
-- `kVersion = 12` (v11: `11`, v10: `10`, v9: `9`). `Handshake` is now 44 bytes;
-  `AudioHandshake` (16 bytes), `FrameHeader` (8 bytes), `Ack`, `FinalStatus`,
-  `AudioHeader`, and `FinishRequest` are unchanged.
+- `kVersion = 13` (v12: `12`, v11: `11`, v10: `10`, v9: `9`). `Handshake` is
+  now 52 bytes; `AudioHandshake` (16 bytes), `FrameHeader` (8 bytes), `Ack`,
+  `FinalStatus`, `AudioHeader`, and `FinishRequest` are unchanged.
+- The helper packs the new controls into ffmpeg `-compression_level` per
+  `docs/COMPRESSION_LEVEL_FORMULA.md`; the default Balance/on/on setting is `1`.
 - `FINAL` carries the expected video frame count and audio sample count; the helper
   validates them against the frames it wrote and the PCM it buffered.
 - Audio `Final` carries the final sample index.

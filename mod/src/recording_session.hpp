@@ -15,6 +15,9 @@ namespace vaapi_recorder {
 struct SessionOverrides {
     std::optional<uint32_t> fps;
     std::optional<uint32_t> quality;
+    std::optional<uint32_t> preset;
+    std::optional<bool> preEncode;
+    std::optional<bool> vbaq;
     std::optional<double> keyframeSeconds;
     std::optional<uint32_t> gop;
     std::optional<uint32_t> queueDepth;

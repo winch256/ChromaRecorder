@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Protocol v12 self-test: synthetic NV12 video and float PCM on separate sockets."""
+"""Protocol v13 self-test: synthetic NV12 video and float PCM on separate sockets."""
 
 import argparse
 import array
@@ -11,7 +11,7 @@ import sys
 import time
 
 MAGIC = 0x57415231
-VERSION = 12
+VERSION = 13
 CODEC_AV1 = 2
 FINAL_FRAME_INDEX = 0xFFFFFFFF
 RESET_FRAME_INDEX = 0xFFFFFFFE
@@ -22,8 +22,8 @@ AUDIO_RESET = 1
 AUDIO_FINAL = 2
 AUDIO_ABORT = 3
 # magic, version, token, width, height, fps, quality, gop, audio rate,
-# audio channels
-HANDSHAKE_FMT = "<IIQ" + "I" * 7
+# audio channels, preset, pre-encode, vbaq, reserved
+HANDSHAKE_FMT = "<IIQ" + "I" * 8 + "BB2s"
 AUDIO_HANDSHAKE_FMT = "<IIQ"  # magic, version, token
 FRAME_FMT = "<II"
 FINISH_REQUEST_FMT = "<IQ"  # frames, audio samples
@@ -124,6 +124,9 @@ def main() -> None:
     parser.add_argument("--codec", type=int, default=CODEC_AV1)
     parser.add_argument("--global-quality", type=int, default=20)
     parser.add_argument("--gop", type=int, default=120)
+    parser.add_argument("--preset", type=int, default=1)
+    parser.add_argument("--pre-encode", type=int, default=1)
+    parser.add_argument("--vbaq", type=int, default=1)
     parser.add_argument("--frames", type=int, default=120)
     parser.add_argument("--audio-rate", type=int, default=48000)
     parser.add_argument("--audio-channels", type=int, default=2)
@@ -189,8 +192,12 @@ def main() -> None:
         args.gop,
         audio_rate,
         audio_channels,
+        args.preset,
+        args.pre_encode,
+        args.vbaq,
+        b"\0\0",
     )
-    assert len(handshake) == 44, len(handshake)
+    assert len(handshake) == 52, len(handshake)
     assert struct.calcsize(FRAME_FMT) == 8
     assert struct.calcsize(AUDIO_HEADER_FMT) == 20
 

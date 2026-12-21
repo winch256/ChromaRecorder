@@ -69,6 +69,9 @@ struct Options {
     uint32_t codec = 2; // AV1; argv-only (not a wire field)
     uint32_t quality = 20;       // -global_quality
     uint32_t gop = 120;          // -g
+    uint32_t preset = static_cast<uint32_t>(EncoderPreset::Balance);
+    bool preEncode = true;
+    bool vbaq = true;
     std::string output;
     std::string tempDir = "/dev/shm";
     std::string log;
@@ -133,6 +136,32 @@ std::string errorMessage(const std::string& what) {
     return what + ": " + std::strerror(errno);
 }
 
+int compressionLevel(const Handshake& handshake) {
+    const bool preEncode = handshake.preEncode != 0;
+    const bool vbaq = handshake.vbaq != 0;
+    if (handshake.preset == static_cast<uint32_t>(EncoderPreset::Speed) && !preEncode && !vbaq) {
+        return 0;
+    }
+    if (handshake.preset == static_cast<uint32_t>(EncoderPreset::Balance) && preEncode && vbaq) {
+        return 1; // equivalent to 27 on this driver
+    }
+    return 1 + 2 * static_cast<int>(handshake.preset) + (preEncode ? 8 : 0) + (vbaq ? 16 : 0);
+}
+
+std::string presetName(uint32_t preset) {
+    switch (static_cast<EncoderPreset>(preset)) {
+        case EncoderPreset::Speed: return "Speed";
+        case EncoderPreset::Balance: return "Balance";
+        case EncoderPreset::Quality: return "Quality";
+        case EncoderPreset::HighQuality: return "High Quality";
+    }
+    return std::to_string(preset);
+}
+
+std::string onOff(bool enabled) {
+    return enabled ? "on" : "off";
+}
+
 bool parseArgs(int argc, char** argv, Options& out) {
     auto next = [&](int& i) -> bool { return ++i < argc; };
     for (int i = 1; i < argc; ++i) {
@@ -168,6 +197,15 @@ bool parseArgs(int argc, char** argv, Options& out) {
         } else if (key == "--gop") {
             if (!next(i)) return false;
             out.gop = static_cast<uint32_t>(std::atoi(argv[i]));
+        } else if (key == "--preset") {
+            if (!next(i)) return false;
+            out.preset = static_cast<uint32_t>(std::atoi(argv[i]));
+        } else if (key == "--pre-encode") {
+            if (!next(i)) return false;
+            out.preEncode = std::atoi(argv[i]) != 0;
+        } else if (key == "--vbaq") {
+            if (!next(i)) return false;
+            out.vbaq = std::atoi(argv[i]) != 0;
         } else if (key == "--output") {
             if (!next(i)) return false;
             out.output = argv[i];
@@ -196,11 +234,15 @@ bool parseArgs(int argc, char** argv, Options& out) {
             std::fprintf(stderr,
                 "usage: vaapi-recorder-helper --port N --audio-port N --token N "
                 "--width N --height N --fps N --global-quality N --gop N --output PATH "
+                "[--preset N] [--pre-encode 0|1] [--vbaq 0|1] "
                 "[--temp-dir DIR] [--codec N] [--ffmpeg PATH] [--device PATH] "
                 "[--debug-timing] [--watchdog-seconds N] [--log PATH]\n"
                 "  temp-dir:       temporary buffer directory; default /dev/shm\n"
                 "  global-quality: 1-51 CQP value (0 means unset)\n"
                 "  gop:            1-10000 keyframe interval in frames\n"
+                "  preset:         0 Speed, 1 Balance, 2 Quality, 3 High Quality; default 1\n"
+                "  pre-encode:     enable driver pre-encode pass; default 1\n"
+                "  vbaq:           enable variance-based adaptive quantization; default 1\n"
                 "  watchdog:       quiet-period abort in seconds; 0 disables\n"
                 "  audio:          f32le rate/channels arrive in the video handshake\n");
             std::exit(0);
@@ -212,6 +254,8 @@ bool parseArgs(int argc, char** argv, Options& out) {
     if (out.codec != 2) return false; // AV1 is the only encoder
     if (out.quality == 0 || out.quality > 51) return false;
     if (out.gop == 0 || out.gop > 10000) return false;
+    // preset/pre-encode/vbaq are constrained by the UI; the helper passes
+    // their computed compression level through without extra range checks.
     if (out.output.size() >= sizeof(Ack{}.path)) return false;
     if (out.tempDir.empty() || out.tempDir.front() != '/') return false;
 
@@ -842,6 +886,7 @@ bool startEncoder(const Options& opt, const Handshake& handshake,
             "-rc_mode", "CQP",
             "-global_quality", std::to_string(handshake.quality),
             "-g", gop,
+            "-compression_level", std::to_string(compressionLevel(handshake)),
         };
         args.push_back("-an");
         // No +faststart here: this is an intermediate file that muxAudio reads
@@ -1334,6 +1379,10 @@ int run(const Options& opt) {
                         std::to_string(handshake.height) + "@" + std::to_string(handshake.fps) +
                         " as " + pixelFormat + " av1_vaapi (CQP " + std::to_string(handshake.quality) +
                         ", gop " + std::to_string(handshake.gop) +
+                        ", preset " + presetName(handshake.preset) +
+                        ", pre-encode " + onOff(handshake.preEncode != 0) +
+                        ", vbaq " + onOff(handshake.vbaq != 0) +
+                        ", compression_level " + std::to_string(compressionLevel(handshake)) +
                         ", audio " + audioInfo + ")");
 
     if (!startEncoder(opt, handshake, session.buffers.video, session.buffers.log, session.encoder)) {

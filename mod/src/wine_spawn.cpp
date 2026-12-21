@@ -105,6 +105,9 @@ LaunchOutcome launchWithHelper(
     appendArg(script, "--codec", static_cast<uint64_t>(info.codec));
     appendArg(script, "--global-quality", static_cast<uint64_t>(info.quality));
     appendArg(script, "--gop", static_cast<uint64_t>(info.gop));
+    appendArg(script, "--preset", static_cast<uint64_t>(info.preset));
+    appendArg(script, "--pre-encode", static_cast<uint64_t>(info.preEncode ? 1 : 0));
+    appendArg(script, "--vbaq", static_cast<uint64_t>(info.vbaq ? 1 : 0));
     appendArg(script, "--output", info.output);
     if (!info.tempDir.empty()) appendArg(script, "--temp-dir", info.tempDir);
     appendArg(script, "--ffmpeg", info.ffmpegPath);

@@ -178,6 +178,24 @@ std::optional<bool> jsonOptionalBool(matjson::Value const& parent, char const* k
     return parent[key].asBool().unwrapOr(false);
 }
 
+std::optional<uint32_t> parseEncoderPreset(std::string const& text) {
+    if (text == "Speed") return static_cast<uint32_t>(protocol::EncoderPreset::Speed);
+    if (text == "Balance") return static_cast<uint32_t>(protocol::EncoderPreset::Balance);
+    if (text == "Quality") return static_cast<uint32_t>(protocol::EncoderPreset::Quality);
+    if (text == "High Quality") return static_cast<uint32_t>(protocol::EncoderPreset::HighQuality);
+    return std::nullopt;
+}
+
+std::string encoderPresetName(uint32_t preset) {
+    switch (static_cast<protocol::EncoderPreset>(preset)) {
+        case protocol::EncoderPreset::Speed: return "Speed";
+        case protocol::EncoderPreset::Balance: return "Balance";
+        case protocol::EncoderPreset::Quality: return "Quality";
+        case protocol::EncoderPreset::HighQuality: return "High Quality";
+    }
+    return std::to_string(preset);
+}
+
 std::optional<EndMode> parseEndMode(std::string const& text) {
     if (text == "stopAfterFrames") return EndMode::StopAfterFrames;
     if (text == "stopAfterSeconds") return EndMode::StopAfterSeconds;
@@ -219,6 +237,9 @@ void writeReport() {
         {"previewAtCaptureRate", g_state.settings.previewAtCaptureRate},
         {"quality", static_cast<int64_t>(g_state.settings.quality)},
         {"gop", static_cast<int64_t>(g_state.settings.gop)},
+        {"preset", encoderPresetName(g_state.settings.preset)},
+        {"preEncode", g_state.settings.preEncode},
+        {"vbaq", g_state.settings.vbaq},
     });
 
     auto outputs = matjson::Value::array();
@@ -500,6 +521,15 @@ bool parseJob(std::string const& text, Job& job, std::string& error) {
         std::clamp<int64_t>(jsonInt(record, "fps", 60), 1, 120));
     job.overrides.quality = static_cast<uint32_t>(
         std::clamp<int64_t>(jsonInt(record, "quality", 20), 1, 51));
+    auto presetText = jsonString(record, "preset", "Balance");
+    auto preset = parseEncoderPreset(presetText);
+    if (!preset) {
+        error = "unknown record.preset '" + presetText + "'";
+        return false;
+    }
+    job.overrides.preset = *preset;
+    job.overrides.preEncode = jsonBool(record, "preEncode", true);
+    job.overrides.vbaq = jsonBool(record, "vbaq", true);
     job.overrides.gop = static_cast<uint32_t>(
         std::clamp<int64_t>(jsonInt(record, "gop", 120), 1, 10000));
     job.overrides.queueDepth = static_cast<uint32_t>(

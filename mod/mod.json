@@ -5,7 +5,7 @@
   },
   "id": "wing.vaapi-recorder",
   "name": "VAAPI Recorder",
-  "version": "v0.15.0",
+  "version": "v0.16.0",
   "developer": "wing",
   "description": "Records Geometry Dash on Wine with a native AV1 VAAPI helper and optional FMOD audio capture.",
   "tags": ["utility", "offline"],
@@ -118,6 +118,25 @@
       "control": {
         "slider": true
       }
+    },
+    "encoder-preset": {
+      "type": "string",
+      "name": "Encoder Preset",
+      "description": "Encoder speed/quality tradeoff passed to ffmpeg as a packed compression level. Balance with Pre-Encode and VBAQ enabled uses the AMD-recommended level.",
+      "default": "Balance",
+      "one-of": ["Speed", "Balance", "Quality", "High Quality"]
+    },
+    "pre-encode": {
+      "type": "bool",
+      "name": "Pre-Encode",
+      "description": "Enables the driver pre-encode pass. On by default with the AMD-recommended encoder configuration.",
+      "default": true
+    },
+    "vbaq": {
+      "type": "bool",
+      "name": "VBAQ (Adaptive Quantization)",
+      "description": "Enables variance-based adaptive quantization. On by default with the AMD-recommended encoder configuration.",
+      "default": true
     },
     "keyframe-seconds": {
       "type": "float",

@@ -850,10 +850,16 @@ def verify(
     )
     expected_quality = int(record.get("quality", 20))
     expected_gop = int(record.get("gop", 120))
+    expected_preset = str(record.get("preset", "Balance"))
+    expected_pre_encode = bool(record.get("preEncode", True))
+    expected_vbaq = bool(record.get("vbaq", True))
     wanted = [
         f"@{expected_fps}",
         f"AV1 CQP {expected_quality}",
         f"gop {expected_gop}",
+        f"preset {expected_preset}",
+        f"pre-encode {'on' if expected_pre_encode else 'off'}",
+        f"vbaq {'on' if expected_vbaq else 'off'}",
     ]
     if "queueDepth" in verify_cfg:
         wanted.append(f"frame queue {int(verify_cfg['queueDepth'])}")

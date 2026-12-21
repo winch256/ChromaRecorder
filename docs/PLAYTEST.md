@@ -176,6 +176,9 @@ Example:
     "forceTps": true,
     "quality": 20,
     "gop": 120,
+    "preset": "Balance",
+    "preEncode": true,
+    "vbaq": true,
     "endscreenSeconds": 1.0,
     "autoStopOnMusic": false
   },
@@ -197,6 +200,7 @@ Job fields:
 | `level.embedded` | `auto_flat`, `auto_death`, or `auto_shader` |
 | `launch` | `recordButton` to exercise the level-info REC control |
 | `record` | Recorder overrides; omitted values use the documented defaults |
+| `record.preset` / `record.preEncode` / `record.vbaq` | Encoder controls: `Speed`, `Balance` (default), `Quality`, `High Quality`; booleans default to on. Packed by the helper into `-compression_level` |
 | `record.debugTiming` | Enable per-session timing lines |
 | `record.output` / `record.outputDirectory` | Override the output file/directory; accepts Unix, `Z:\`, or `C:\` paths |
 | `record.ffmpegPath` / `record.device` | Override runtime paths; accepts Unix, `Z:\`, or `C:\` paths |
@@ -244,7 +248,10 @@ It contains at least:
     "queueDepth": 3,
     "forceTps": true,
     "quality": 20,
-    "gop": 120
+    "gop": 120,
+    "preset": "Balance",
+    "preEncode": true,
+    "vbaq": true
   },
   "outcome": "completed",
   "reason": "onLevelComplete",
@@ -405,6 +412,7 @@ playtest run, then rebuild normally to return the bottle to a release install.
 | `pbo-queue1-audio` | `auto_flat` | completes, queue depth 1, audio on | audio/video counters, `dropped 0`, bounded duplicates |
 | `stop-after-frames` | `auto_flat` | stop after 150 frames | reason, final status frames |
 | `stop-after-seconds` | `auto_flat` | stop after 1.5 s | reason, final status frames |
+| `encoder-settings` | `auto_flat` | stop after 120 frames, Quality/on/on | helper log marker `preset Quality, pre-encode on, vbaq on, compression_level 29` |
 | `complete-fixed` | `auto_flat` | `recorderStop`, fixed delay 0.5 s | production auto-stop, actual handoff-frame delay |
 | `complete-music` | `auto_flat` | `recorderStop`, music stop 1 s | waiting line, music stop, reason |
 | `death-discard` | `auto_death` | stop 30 frames after respawn | one discard, dropped-frame proof, final MP4 |

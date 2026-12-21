@@ -14,6 +14,7 @@ Use the small **REC** button at the top-left of a level's info screen to launch 
 * **Preview at Capture Rate**: optional; repeats the last rendered frame between capture ticks to lower preview load on high-refresh displays. Off by default.
 * **Advanced**: frame queue depth, asynchronous PBO readback, and opt-in timing logs.
 * **CQP Quality (-global_quality)**: constant quality from 1-51; lower means higher quality.
+* **Encoder Preset / Pre-Encode / VBAQ**: packed into ffmpeg `-compression_level`; defaults to Balance with Pre-Encode and VBAQ on (the AMD-recommended value).
 * **Keyframe Interval (seconds)**: converted to ffmpeg `-g` using Output FPS.
 
 ## Requirements
