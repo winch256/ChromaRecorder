@@ -34,14 +34,14 @@ import sys
 import time
 
 MAGIC = 0x57415231
-VERSION = 11
+VERSION = 12
 CODEC_AV1 = 2
 FINAL_FRAME_INDEX = 0xFFFFFFFF
 STATUS_MAGIC = 0x57415354
 
-# magic, version, token, width, height, fps, quality, async depth, b depth,
-# gop, tile columns, tile rows, audio rate, audio channels
-HANDSHAKE_FMT = "<IIQ" + "I" * 11
+# magic, version, token, width, height, fps, quality, gop, audio rate,
+# audio channels
+HANDSHAKE_FMT = "<IIQ" + "I" * 7
 FRAME_FMT = "<II"
 FINISH_REQUEST_FMT = "<IQ"
 ACK_FMT = "<B3sI1024s"
@@ -105,15 +105,6 @@ def recv_exact(sock: socket.socket, length: int) -> bytes:
     return bytes(data)
 
 
-def parse_tiles(value: str) -> tuple[int, int]:
-    if "x" not in value:
-        raise argparse.ArgumentTypeError("tiles must be 0x0 or CxR, e.g. 2x2")
-    columns, rows = value.split("x", 1)
-    if not columns.isdigit() or not rows.isdigit():
-        raise argparse.ArgumentTypeError("tiles must be 0x0 or CxR, e.g. 2x2")
-    return int(columns), int(rows)
-
-
 def frame_size(width: int, height: int) -> int:
     return width * height * 3 // 2
 
@@ -171,11 +162,7 @@ def main() -> int:
     parser.add_argument("--fps", type=int, default=60)
     parser.add_argument("--frames", type=int, default=240)
     parser.add_argument("--quality", type=int, default=20)
-    parser.add_argument("--async-depth", type=int, default=4)
-    parser.add_argument("--b-depth", type=int, default=1)
     parser.add_argument("--gop", type=int, default=120)
-    parser.add_argument("--tiles", type=parse_tiles, default=(0, 0))
-    parser.add_argument("--tile-groups", type=int, default=1)
     parser.add_argument("--pattern", choices=["stripes", "noise", "zero"], default="stripes")
     parser.add_argument("--workdir", default=None,
                         help="where the temporary output/log files are kept "
@@ -212,7 +199,6 @@ def main() -> int:
     output = os.path.join(args.workdir, stem + ".mp4")
     helper_log = os.path.join(args.workdir, stem + ".helper.log")
     port, audio_port = pick_ports()
-    tile_columns, tile_rows = args.tiles
 
     helper_cmd = [args.helper]
     if args.flatpak:
@@ -223,11 +209,7 @@ def main() -> int:
         "--token", str(args.token),
         "--width", str(args.width), "--height", str(args.height),
         "--fps", str(args.fps), "--codec", str(CODEC_AV1),
-        "--global-quality", str(args.quality),
-        "--async-depth", str(args.async_depth),
-        "--b-depth", str(args.b_depth), "--gop", str(args.gop),
-        "--tiles", f"{tile_columns}x{tile_rows}",
-        "--tile-groups", str(args.tile_groups),
+        "--global-quality", str(args.quality), "--gop", str(args.gop),
         "--output", output, "--ffmpeg", args.ffmpeg, "--device", args.device,
         "--log", helper_log, "--debug-timing",
     ]
@@ -244,8 +226,7 @@ def main() -> int:
             HANDSHAKE_FMT,
             MAGIC, VERSION, args.token,
             args.width, args.height, args.fps,
-            args.quality, args.async_depth, args.b_depth, args.gop,
-            tile_columns, tile_rows,
+            args.quality, args.gop,
             0, 0,  # audio disabled so the harness measures video only
         )
         sock.sendall(handshake)

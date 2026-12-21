@@ -849,17 +849,11 @@ def verify(
         (line for line in log_text.splitlines() if "Recording started:" in line), ""
     )
     expected_quality = int(record.get("quality", 20))
-    expected_async = int(record.get("asyncDepth", 4))
-    expected_bdepth = int(record.get("bDepth", 1))
     expected_gop = int(record.get("gop", 120))
-    expected_tiles = str(record.get("tiles", "0x0"))
     wanted = [
         f"@{expected_fps}",
         f"AV1 CQP {expected_quality}",
-        f"async_depth {expected_async}",
-        f"b_depth {expected_bdepth}",
         f"gop {expected_gop}",
-        f"tiles {expected_tiles}",
     ]
     if "queueDepth" in verify_cfg:
         wanted.append(f"frame queue {int(verify_cfg['queueDepth'])}")

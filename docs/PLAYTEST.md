@@ -175,10 +175,7 @@ Example:
     "queueDepth": 3,
     "forceTps": true,
     "quality": 20,
-    "asyncDepth": 4,
-    "bDepth": 1,
     "gop": 120,
-    "tiles": "0x0",
     "endscreenSeconds": 1.0,
     "autoStopOnMusic": false
   },
@@ -204,7 +201,7 @@ Job fields:
 | `record.output` / `record.outputDirectory` | Override the output file/directory; accepts Unix, `Z:\`, or `C:\` paths |
 | `record.ffmpegPath` / `record.device` | Override runtime paths; accepts Unix, `Z:\`, or `C:\` paths |
 | `record.ipcPort` | Override the helper IPC port |
-| `record.previewAtCaptureRate` | Override the preview-at-capture-rate setting; omit to use the mod's saved/default path. `record.singleRender` and `record.hidePreview` are rejected because neither has a capture-path alternative. |
+| `record.previewAtCaptureRate` | Override the preview-at-capture-rate setting; omit to use the mod's saved/default path. `record.singleRender` and `record.hidePreview` are rejected because neither has a capture-path alternative. `record.asyncDepth`, `record.bDepth`, and `record.tiles` are rejected because those options were removed and ffmpeg uses its defaults. |
 | `actions` | Timed in-game actions |
 | `end.mode` | `stopAfterFrames`, `stopAfterSeconds`, `onLevelComplete`, `onDeath`, `quit`, `abort`, `recorderStop` |
 | `end.frames` / `end.seconds` | Stop threshold for the fixed modes |
@@ -247,10 +244,7 @@ It contains at least:
     "queueDepth": 3,
     "forceTps": true,
     "quality": 20,
-    "asyncDepth": 4,
-    "bDepth": 1,
-    "gop": 120,
-    "tiles": "0x0"
+    "gop": 120
   },
   "outcome": "completed",
   "reason": "onLevelComplete",

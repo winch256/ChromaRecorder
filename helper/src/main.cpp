@@ -66,14 +66,9 @@ struct Options {
     uint32_t width = 0;
     uint32_t height = 0;
     uint32_t fps = 60;
-    uint32_t codec = 2; // AV1; argv-only in v11 (not a wire field)
+    uint32_t codec = 2; // AV1; argv-only (not a wire field)
     uint32_t quality = 20;       // -global_quality
-    uint32_t asyncDepth = 4;     // -async_depth
-    uint32_t bDepth = 1;         // -b_depth
     uint32_t gop = 120;          // -g
-    uint32_t tileColumns = 0;    // -tiles columns; 0 = auto
-    uint32_t tileRows = 0;       // -tiles rows; 0 = auto
-    uint32_t tileGroups = 1;     // -tile_groups
     std::string output;
     std::string tempDir = "/dev/shm";
     std::string log;
@@ -170,25 +165,9 @@ bool parseArgs(int argc, char** argv, Options& out) {
         } else if (key == "--global-quality") {
             if (!next(i)) return false;
             out.quality = static_cast<uint32_t>(std::atoi(argv[i]));
-        } else if (key == "--async-depth") {
-            if (!next(i)) return false;
-            out.asyncDepth = static_cast<uint32_t>(std::atoi(argv[i]));
-        } else if (key == "--b-depth") {
-            if (!next(i)) return false;
-            out.bDepth = static_cast<uint32_t>(std::atoi(argv[i]));
         } else if (key == "--gop") {
             if (!next(i)) return false;
             out.gop = static_cast<uint32_t>(std::atoi(argv[i]));
-        } else if (key == "--tiles") {
-            if (!next(i)) return false;
-            std::string value = argv[i];
-            auto x = value.find('x');
-            if (x == std::string::npos) return false;
-            out.tileColumns = static_cast<uint32_t>(std::atoi(value.substr(0, x).c_str()));
-            out.tileRows = static_cast<uint32_t>(std::atoi(value.substr(x + 1).c_str()));
-        } else if (key == "--tile-groups") {
-            if (!next(i)) return false;
-            out.tileGroups = static_cast<uint32_t>(std::atoi(argv[i]));
         } else if (key == "--output") {
             if (!next(i)) return false;
             out.output = argv[i];
@@ -216,16 +195,12 @@ bool parseArgs(int argc, char** argv, Options& out) {
         } else if (key == "--help") {
             std::fprintf(stderr,
                 "usage: vaapi-recorder-helper --port N --audio-port N --token N "
-                "--width N --height N --fps N --global-quality N --async-depth N "
-                "--b-depth N --gop N --output PATH [--temp-dir DIR] [--tiles CxR] [--tile-groups N] "
-                "[--codec N] [--ffmpeg PATH] [--device PATH] [--debug-timing] "
-                "[--watchdog-seconds N] [--log PATH]\n"
+                "--width N --height N --fps N --global-quality N --gop N --output PATH "
+                "[--temp-dir DIR] [--codec N] [--ffmpeg PATH] [--device PATH] "
+                "[--debug-timing] [--watchdog-seconds N] [--log PATH]\n"
                 "  temp-dir:       temporary buffer directory; default /dev/shm\n"
                 "  global-quality: 1-51 CQP value (0 means unset)\n"
-                "  async-depth:    1-64\n"
-                "  b-depth:        1-4\n"
                 "  gop:            1-10000 keyframe interval in frames\n"
-                "  tiles:          optional CxR, e.g. 2x2; 0x0 or omitted = auto\n"
                 "  watchdog:       quiet-period abort in seconds; 0 disables\n"
                 "  audio:          f32le rate/channels arrive in the video handshake\n");
             std::exit(0);
@@ -236,12 +211,7 @@ bool parseArgs(int argc, char** argv, Options& out) {
 
     if (out.codec != 2) return false; // AV1 is the only encoder
     if (out.quality == 0 || out.quality > 51) return false;
-    if (out.asyncDepth == 0 || out.asyncDepth > 64) return false;
-    if (out.bDepth == 0 || out.bDepth > 4) return false;
     if (out.gop == 0 || out.gop > 10000) return false;
-    if (out.tileColumns > 4 || out.tileRows > 4) return false;
-    if ((out.tileColumns == 0) != (out.tileRows == 0)) return false;
-    if (out.tileGroups == 0 || out.tileGroups > 16) return false;
     if (out.output.size() >= sizeof(Ack{}.path)) return false;
     if (out.tempDir.empty() || out.tempDir.front() != '/') return false;
 
@@ -872,16 +842,7 @@ bool startEncoder(const Options& opt, const Handshake& handshake,
             "-rc_mode", "CQP",
             "-global_quality", std::to_string(handshake.quality),
             "-g", gop,
-            "-async_depth", std::to_string(handshake.asyncDepth),
-            "-b_depth", std::to_string(handshake.bDepth),
         };
-        if (usesTiles(handshake)) {
-            args.push_back("-tiles");
-            args.push_back(std::to_string(handshake.tileColumns) + "x" +
-                           std::to_string(handshake.tileRows));
-            args.push_back("-tile_groups");
-            args.push_back(std::to_string(opt.tileGroups));
-        }
         args.push_back("-an");
         // No +faststart here: this is an intermediate file that muxAudio reads
         // locally. Faststart rewrites the entire file at EOF, which for a long
@@ -1268,11 +1229,7 @@ int run(const Options& opt) {
         handshake.token != opt.token || handshake.width == 0 || handshake.height == 0 ||
         handshake.width % 2 != 0 || handshake.height % 2 != 0 || handshake.fps == 0 ||
         handshake.quality == 0 || handshake.quality > 51 ||
-        handshake.asyncDepth == 0 || handshake.asyncDepth > 64 ||
-        handshake.bDepth == 0 || handshake.bDepth > 4 ||
         handshake.gop == 0 || handshake.gop > 10000 ||
-        handshake.tileColumns > 4 || handshake.tileRows > 4 ||
-        (handshake.tileColumns == 0) != (handshake.tileRows == 0) ||
         (handshake.audioSampleRate == 0
              ? handshake.audioChannels != 0
              : handshake.audioSampleRate < 8000 || handshake.audioSampleRate > 192000 ||
@@ -1372,17 +1329,12 @@ int run(const Options& opt) {
         ? std::to_string(handshake.audioSampleRate) + " Hz/" +
               std::to_string(handshake.audioChannels) + " ch f32le -> 32-bit FLAC"
         : "disabled";
-    const std::string tiles = usesTiles(handshake)
-        ? std::to_string(handshake.tileColumns) + "x" + std::to_string(handshake.tileRows)
-        : "auto";
     const std::string pixelFormat = "nv12";
     logLine("info", "streaming " + std::to_string(handshake.width) + "x" +
                         std::to_string(handshake.height) + "@" + std::to_string(handshake.fps) +
                         " as " + pixelFormat + " av1_vaapi (CQP " + std::to_string(handshake.quality) +
-                        ", async_depth " + std::to_string(handshake.asyncDepth) +
-                        ", b_depth " + std::to_string(handshake.bDepth) +
                         ", gop " + std::to_string(handshake.gop) +
-                        ", tiles " + tiles + ", audio " + audioInfo + ")");
+                        ", audio " + audioInfo + ")");
 
     if (!startEncoder(opt, handshake, session.buffers.video, session.buffers.log, session.encoder)) {
         return session.failAfterAck("could not start ffmpeg", Outcome::EncoderError, -1);

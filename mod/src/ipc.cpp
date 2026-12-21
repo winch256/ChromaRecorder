@@ -105,11 +105,7 @@ arc::Future<arc::Result<>> AsyncIpc::connect(StreamSettings const& settings,
     handshake.height = settings.height;
     handshake.fps = settings.fps;
     handshake.quality = settings.quality;
-    handshake.asyncDepth = settings.asyncDepth;
-    handshake.bDepth = settings.bDepth;
     handshake.gop = settings.gop;
-    handshake.tileColumns = settings.tileColumns;
-    handshake.tileRows = settings.tileRows;
     handshake.audioSampleRate = settings.audioSampleRate;
     handshake.audioChannels = settings.audioChannels;
 

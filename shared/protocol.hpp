@@ -6,7 +6,7 @@
 namespace vaapi_recorder::protocol {
 
 constexpr uint32_t kMagic = 0x57415231;        // "WAR1"
-constexpr uint32_t kVersion = 11;              // v11: strip constant/redundant fields (see docs/PROTOCOL.md)
+constexpr uint32_t kVersion = 12;              // v12: remove encoder-tuning fields (see docs/PROTOCOL.md)
 constexpr uint8_t kAckAccepted = 1;
 constexpr uint8_t kAckRejected = 0;
 constexpr uint32_t kFinalFrameIndex = 0xFFFFFFFFu;
@@ -34,15 +34,11 @@ struct Handshake {
     uint32_t height = 0;
     uint32_t fps = 0;
     uint32_t quality = 20;        // -global_quality (CQP), 1-51
-    uint32_t asyncDepth = 4;      // -async_depth, 1-64
-    uint32_t bDepth = 1;          // -b_depth, 1-4
     uint32_t gop = 120;           // -g, derived from output FPS + keyframe seconds
-    uint32_t tileColumns = 0;     // -tiles columns; 0 = auto
-    uint32_t tileRows = 0;        // -tiles rows; 0 = auto
     uint32_t audioSampleRate = 0; // 0 disables audio; otherwise PCM sample rate
     uint32_t audioChannels = 0;   // 2 when audio is enabled
 };
-static_assert(sizeof(Handshake) == 60, "Handshake must be exactly 60 bytes");
+static_assert(sizeof(Handshake) == 44, "Handshake must be exactly 44 bytes");
 
 struct FrameHeader {
     uint32_t size = 0;
@@ -105,10 +101,6 @@ struct FinalStatus {
 };
 static_assert(sizeof(FinalStatus) == 1304, "FinalStatus layout changed");
 #pragma pack(pop)
-
-inline bool usesTiles(const Handshake& handshake) {
-    return handshake.tileColumns > 0 && handshake.tileRows > 0;
-}
 
 // NV12 (Y plane then interleaved UV plane) is the only pixel format on the
 // wire, so a frame is always width*height*3/2 bytes.

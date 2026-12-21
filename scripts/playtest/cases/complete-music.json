@@ -5,12 +5,9 @@
     "audio": true,
     "fps": 60,
     "quality": 20,
-    "asyncDepth": 4,
-    "bDepth": 1,
     "gop": 120,
     "queueDepth": 3,
     "forceTps": true,
-    "tiles": "0x0",
     "endscreenSeconds": 0.5,
     "autoStopOnMusic": true
   },

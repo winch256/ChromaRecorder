@@ -19,14 +19,9 @@ struct StreamSettings {
     uint32_t width = 0;
     uint32_t height = 0;
     uint32_t fps = 60;
-    uint32_t codec = 2; // AV1; argv-only in v11 (not a wire field)
+    uint32_t codec = 2; // AV1; argv-only (not a wire field)
     uint32_t quality = 20;
-    uint32_t asyncDepth = 4;
-    uint32_t bDepth = 1;
     uint32_t gop = 120;
-    uint32_t tileColumns = 0;
-    uint32_t tileRows = 0;
-    uint32_t tileGroups = 1;
     uint32_t audioSampleRate = 0;   // 0 disables the audio input
     uint32_t audioChannels = 0;
     uint16_t port = 27183;

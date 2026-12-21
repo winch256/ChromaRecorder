@@ -353,7 +353,7 @@ void testVideoIpc(arc::Runtime& runtime) {
     settings.width = 640;
     settings.height = 360;
     settings.fps = 60;
-    settings.codec = 2; // AV1; argv-only in v11 (not a wire field)
+    settings.codec = 2; // AV1; argv-only (not a wire field)
     settings.quality = 23;
     settings.token = 0x1122334455667788ull;
     settings.port = server.port();

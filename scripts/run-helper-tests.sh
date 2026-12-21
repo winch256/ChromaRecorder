@@ -87,15 +87,14 @@ PY
 }
 
 launch_helper() {
-    local out=$1 width=$2 height=$3 quality=$4 async=$5 bdepth=$6 gop=$7 tiles=$8
-    shift 8
+    local out=$1 width=$2 height=$3 quality=$4 gop=$5
+    shift 5
     read -r PORT AUDIO_PORT <<<"$(pick_ports)"
     HELPER_LOG="$LOGDIR/$(basename "$out").helper.log"
     "${HELPER_CMD[@]}" \
         --port "$PORT" --audio-port "$AUDIO_PORT" --token 123456789 \
         --width "$width" --height "$height" --fps 60 --codec 2 \
-        --global-quality "$quality" --async-depth "$async" \
-        --b-depth "$bdepth" --gop "$gop" --tiles "$tiles" --tile-groups 1 \
+        --global-quality "$quality" --gop "$gop" \
         --output "$out" --ffmpeg /usr/bin/ffmpeg \
         --device /dev/dri/renderD128 --debug-timing "$@" \
         >"$HELPER_LOG" 2>&1 &
@@ -103,13 +102,12 @@ launch_helper() {
 }
 
 run_client() {
-    local out=$1 width=$2 height=$3 frames=$4 quality=$5 async=$6 bdepth=$7 gop=$8 tiles=$9
-    shift 9
+    local out=$1 width=$2 height=$3 frames=$4 quality=$5 gop=$6
+    shift 6
     python3 "$HERE/helper-selftest.py" \
         --port "$PORT" --audio-port "$AUDIO_PORT" --token 123456789 \
         --width "$width" --height "$height" --fps 60 --codec 2 \
-        --global-quality "$quality" --async-depth "$async" \
-        --b-depth "$bdepth" --gop "$gop" --tiles "$tiles" --tile-groups 1 \
+        --global-quality "$quality" --gop "$gop" \
         --frames "$frames" --audio-rate 48000 --audio-channels 2 \
         --output "$out" "$@"
 }
@@ -175,67 +173,67 @@ check_no_artifacts() {
 }
 
 run_success_case() {
-    local name=$1 expected=$2 width=$3 height=$4 frames=$5 quality=$6 async=$7 bdepth=$8 gop=$9 tiles=${10}
-    shift 10
+    local name=$1 expected=$2 width=$3 height=$4 frames=$5 quality=$6 gop=$7
+    shift 7
     local out="$OUTDIR/$name-$STAMP.mp4"
-    launch_helper "$out" "$width" "$height" "$quality" "$async" "$bdepth" "$gop" "$tiles"
-    run_client "$out" "$width" "$height" "$frames" "$quality" "$async" "$bdepth" "$gop" "$tiles" "$@" >/dev/null
+    launch_helper "$out" "$width" "$height" "$quality" "$gop"
+    run_client "$out" "$width" "$height" "$frames" "$quality" "$gop" "$@" >/dev/null
     check_success "$name" "$out" "$expected"
 }
 
 # --- Successful encodes -----------------------------------------------------
-run_success_case "1080p60-audio" 120 1920 1080 120 20 4 1 120 0x0
-run_success_case "1080p60-video" 120 1920 1080 120 20 4 1 120 0x0 --no-audio
-run_success_case "1080p60-nv12" 120 1920 1080 120 20 4 1 120 0x0
-run_success_case "4k60-nv12" 60 3840 2160 60 20 4 1 120 0x0 --no-audio
-run_success_case "audio-lead" 120 640 360 120 20 4 1 120 0x0 --audio-lead
-run_success_case "double-reset" 60 640 360 120 20 4 1 120 0x0 --reset-after 30 --reset-after 60
-run_success_case "double-reset-nv12" 60 640 360 120 20 4 1 120 0x0 --reset-after 30 --reset-after 60
-run_success_case "extreme-low" 120 640 360 120 1 64 4 30 0x0
-run_success_case "extreme-high" 120 640 360 120 51 1 1 600 2x2
+run_success_case "1080p60-audio" 120 1920 1080 120 20 120
+run_success_case "1080p60-video" 120 1920 1080 120 20 120 --no-audio
+run_success_case "1080p60-nv12" 120 1920 1080 120 20 120
+run_success_case "4k60-nv12" 60 3840 2160 60 20 120 --no-audio
+run_success_case "audio-lead" 120 640 360 120 20 120 --audio-lead
+run_success_case "double-reset" 60 640 360 120 20 120 --reset-after 30 --reset-after 60
+run_success_case "double-reset-nv12" 60 640 360 120 20 120 --reset-after 30 --reset-after 60
+run_success_case "extreme-low" 120 640 360 120 1 30
+run_success_case "extreme-high" 120 640 360 120 51 600
 
 # --- Explicit abort: no artifacts ------------------------------------------
 ABORT_OUT="$OUTDIR/abort-$STAMP.mp4"
-launch_helper "$ABORT_OUT" 640 360 20 4 1 120 0x0
-run_client "$ABORT_OUT" 640 360 120 20 4 1 120 0x0 --abort >/dev/null
+launch_helper "$ABORT_OUT" 640 360 20 120
+run_client "$ABORT_OUT" 640 360 120 20 120 --abort >/dev/null
 check_abort "abort" "$ABORT_OUT"
 
 # --- Failure cases: no partial publish, no artifacts ------------------------
 DROP_AUDIO_OUT="$OUTDIR/drop-audio-$STAMP.mp4"
-launch_helper "$DROP_AUDIO_OUT" 640 360 20 4 1 120 0x0
-run_client "$DROP_AUDIO_OUT" 640 360 120 20 4 1 120 0x0 --drop-without-final >/dev/null 2>&1 || true
+launch_helper "$DROP_AUDIO_OUT" 640 360 20 120
+run_client "$DROP_AUDIO_OUT" 640 360 120 20 120 --drop-without-final >/dev/null 2>&1 || true
 check_no_artifacts "drop-without-final-audio" "$DROP_AUDIO_OUT" 1 "closed before an explicit FINAL"
 
 DROP_VIDEO_OUT="$OUTDIR/drop-video-$STAMP.mp4"
-launch_helper "$DROP_VIDEO_OUT" 640 360 20 4 1 120 0x0
-run_client "$DROP_VIDEO_OUT" 640 360 120 20 4 1 120 0x0 --no-audio --drop-without-final >/dev/null 2>&1 || true
+launch_helper "$DROP_VIDEO_OUT" 640 360 20 120
+run_client "$DROP_VIDEO_OUT" 640 360 120 20 120 --no-audio --drop-without-final >/dev/null 2>&1 || true
 check_no_artifacts "drop-without-final-video" "$DROP_VIDEO_OUT" 1 "closed before an explicit FINAL"
 
 KILL_OUT="$OUTDIR/kill-after-$STAMP.mp4"
-launch_helper "$KILL_OUT" 640 360 20 4 1 120 0x0
-run_client "$KILL_OUT" 640 360 120 20 4 1 120 0x0 --kill-after 20 >/dev/null 2>&1 || true
+launch_helper "$KILL_OUT" 640 360 20 120
+run_client "$KILL_OUT" 640 360 120 20 120 --kill-after 20 >/dev/null 2>&1 || true
 check_no_artifacts "kill-after" "$KILL_OUT" 1
 
 HUNG_OUT="$OUTDIR/hung-client-$STAMP.mp4"
-launch_helper "$HUNG_OUT" 640 360 20 4 1 120 0x0 --watchdog-seconds 2
-run_client "$HUNG_OUT" 640 360 1 20 4 1 120 0x0 --hung-client 5 >/dev/null 2>&1 || true
+launch_helper "$HUNG_OUT" 640 360 20 120 --watchdog-seconds 2
+run_client "$HUNG_OUT" 640 360 1 20 120 --hung-client 5 >/dev/null 2>&1 || true
 check_no_artifacts "hung-client" "$HUNG_OUT" 1 "watchdog timeout"
 
 MISMATCH_FRAMES_OUT="$OUTDIR/mismatch-frames-$STAMP.mp4"
-launch_helper "$MISMATCH_FRAMES_OUT" 640 360 20 4 1 120 0x0
-run_client "$MISMATCH_FRAMES_OUT" 640 360 30 20 4 1 120 0x0 --final-count-mismatch frames >/dev/null 2>&1 || true
+launch_helper "$MISMATCH_FRAMES_OUT" 640 360 20 120
+run_client "$MISMATCH_FRAMES_OUT" 640 360 30 20 120 --final-count-mismatch frames >/dev/null 2>&1 || true
 check_no_artifacts "final-count-mismatch-frames" "$MISMATCH_FRAMES_OUT" 1 "frame count mismatch"
 
 MISMATCH_AUDIO_OUT="$OUTDIR/mismatch-audio-$STAMP.mp4"
-launch_helper "$MISMATCH_AUDIO_OUT" 640 360 20 4 1 120 0x0
-run_client "$MISMATCH_AUDIO_OUT" 640 360 30 20 4 1 120 0x0 --final-count-mismatch audio >/dev/null 2>&1 || true
+launch_helper "$MISMATCH_AUDIO_OUT" 640 360 20 120
+run_client "$MISMATCH_AUDIO_OUT" 640 360 30 20 120 --final-count-mismatch audio >/dev/null 2>&1 || true
 check_no_artifacts "final-count-mismatch-audio" "$MISMATCH_AUDIO_OUT" 1 "audio sample mismatch"
 
 # Fault injection: the helper's ffmpeg restart fails after a discard. It must
 # exit without std::terminate and without publishing a partial MP4.
 RESET_FAIL_OUT="$OUTDIR/reset-failure-$STAMP.mp4"
-launch_helper "$RESET_FAIL_OUT" 640 360 20 4 1 120 0x0 --test-fail-restart
-run_client "$RESET_FAIL_OUT" 640 360 120 20 4 1 120 0x0 --reset-after 10 >/dev/null 2>&1 || true
+launch_helper "$RESET_FAIL_OUT" 640 360 20 120 --test-fail-restart
+run_client "$RESET_FAIL_OUT" 640 360 120 20 120 --reset-after 10 >/dev/null 2>&1 || true
 wait_helper 60
 RESET_CODE=$?
 if [ "$RESET_CODE" -eq 1 ] && [ ! -e "$RESET_FAIL_OUT" ]; then
@@ -252,8 +250,8 @@ touch -d '2 days ago' "$STORAGE_TMP/vaapi-recorder-stale-old"
 : > "$STORAGE_TMP/vaapi-recorder-fresh-keep"
 
 STORAGE_AUDIO_OUT="$OUTDIR/storage-audio-$STAMP.mp4"
-launch_helper "$STORAGE_AUDIO_OUT" 640 360 20 4 1 120 0x0 --temp-dir "$STORAGE_TMP"
-run_client "$STORAGE_AUDIO_OUT" 640 360 120 20 4 1 120 0x0 >/dev/null
+launch_helper "$STORAGE_AUDIO_OUT" 640 360 20 120 --temp-dir "$STORAGE_TMP"
+run_client "$STORAGE_AUDIO_OUT" 640 360 120 20 120 >/dev/null
 check_success "storage-audio" "$STORAGE_AUDIO_OUT" 120
 STORAGE_LEFTOVERS="$(find "$STORAGE_TMP" -maxdepth 1 -name 'vaapi-recorder-*' ! -name 'vaapi-recorder-fresh-keep' -print)"
 if [ -z "$STORAGE_LEFTOVERS" ] \
@@ -268,13 +266,13 @@ fi
 rm -f "$STORAGE_TMP/vaapi-recorder-fresh-keep"
 
 STORAGE_VIDEO_OUT="$OUTDIR/storage-video-$STAMP.mp4"
-launch_helper "$STORAGE_VIDEO_OUT" 640 360 20 4 1 120 0x0 --temp-dir "$STORAGE_TMP"
-run_client "$STORAGE_VIDEO_OUT" 640 360 120 20 4 1 120 0x0 --no-audio >/dev/null
+launch_helper "$STORAGE_VIDEO_OUT" 640 360 20 120 --temp-dir "$STORAGE_TMP"
+run_client "$STORAGE_VIDEO_OUT" 640 360 120 20 120 --no-audio >/dev/null
 check_success "storage-video" "$STORAGE_VIDEO_OUT" 120
 
 STORAGE_ABORT_OUT="$OUTDIR/storage-abort-$STAMP.mp4"
-launch_helper "$STORAGE_ABORT_OUT" 640 360 20 4 1 120 0x0 --temp-dir "$STORAGE_TMP"
-run_client "$STORAGE_ABORT_OUT" 640 360 120 20 4 1 120 0x0 --abort >/dev/null
+launch_helper "$STORAGE_ABORT_OUT" 640 360 20 120 --temp-dir "$STORAGE_TMP"
+run_client "$STORAGE_ABORT_OUT" 640 360 120 20 120 --abort >/dev/null
 check_abort "storage-abort" "$STORAGE_ABORT_OUT"
 STORAGE_ABORT_LEFTOVERS="$(find "$STORAGE_TMP" -maxdepth 1 -name 'vaapi-recorder-*' -print)"
 if [ -z "$STORAGE_ABORT_LEFTOVERS" ]; then
@@ -287,7 +285,7 @@ fi
 BAD_TEMP_FILE="$OUTDIR/not-a-dir-$STAMP"
 : > "$BAD_TEMP_FILE"
 BAD_TEMP_OUT="$OUTDIR/bad-temp-$STAMP.mp4"
-launch_helper "$BAD_TEMP_OUT" 640 360 20 4 1 120 0x0 --temp-dir "$BAD_TEMP_FILE"
+launch_helper "$BAD_TEMP_OUT" 640 360 20 120 --temp-dir "$BAD_TEMP_FILE"
 wait_helper 30
 BAD_TEMP_CODE=$?
 if [ "$BAD_TEMP_CODE" -eq 1 ] \
@@ -302,8 +300,8 @@ rm -f "$BAD_TEMP_FILE" "$BAD_TEMP_OUT.status.json"
 # --- Invalid settings rejected before recording ----------------------------
 if "${HELPER_CMD[@]}" \
     --port 1 --audio-port 2 --token 1 --width 640 --height 360 --fps 60 \
-    --codec 2 --global-quality 0 --async-depth 4 --b-depth 1 --gop 120 \
-    --tiles 0x0 --tile-groups 1 --output "$OUTDIR/invalid-$STAMP.mp4" \
+    --codec 2 --global-quality 0 --gop 120 \
+    --output "$OUTDIR/invalid-$STAMP.mp4" \
     >/dev/null 2>&1; then
     fail "invalid-quality-rejected" "helper accepted --global-quality 0"
 else

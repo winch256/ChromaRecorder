@@ -1,4 +1,4 @@
-# Runtime Architecture (v11)
+# Runtime Architecture (v12)
 
 Wire format, message layouts, and session flow: see `PROTOCOL.md`. This document
 covers the runtime process/data-flow design.
@@ -13,7 +13,7 @@ covers the runtime process/data-flow design.
 │  │ Geode + wing.vaapi-recorder       │          │ vaapi-recorder-helper (native ELF)   │  │
 │  │                                   │  spawn   │                                      │  │
 │  │ button/keybind → start()          ├─────────►│ bind 127.0.0.1:27183 (video)         │  │
-│  │   → v11 handshake                  │   TCP    │ bind 127.0.0.1:27184 (PCM)           │  │
+│  │   → v12 handshake                  │   TCP    │ bind 127.0.0.1:27184 (PCM)           │  │
 │  │   ← Ack with planned path         │◄─────────┤ plan free output path                │  │
 │  │ FMOD DSP → lock-free ring ────────┼─ TCP PCM►│ sample-indexed f32le → temp PCM file │  │
 │  │ FBO capture + PBO readback        ├─────────►│ NV12 frames → ffmpeg stdin           │  │
@@ -23,7 +23,6 @@ covers the runtime process/data-flow design.
 │  │ ← FinalStatus / error notice      │◄─────────┤ publish MP4, send status            │  │
 │  └───────────────────────────────────┘          │ -c:v av1_vaapi -rc_mode CQP          │  │
 │                                                 │ -global_quality Q -g GOP             │  │
-│                                                 │ -async_depth N -b_depth N [-tiles]   │  │
 │                                                 │ -c:a flac (lossless)                 │  │
 │                                                 └──────────────────────────────────────┘  │
 │  /dev/dri/renderD128 (amdgpu, RDNA3)  ← both processes can access it                      │
@@ -33,7 +32,7 @@ covers the runtime process/data-flow design.
 ## Why this split
 
 * Geode mods are Windows DLLs; they cannot `fork()`, `exec()`, or call libva directly. Wine's `start /unix` bridges to a native ELF. The mod writes a per-session bootstrap script under the sandbox `/tmp` (`Z:\\tmp` from Wine) so helper/output paths with spaces and shell metacharacters survive the launch; the `start /unix` command line itself stays space-free.
-* The helper is bundled under `resources` in the `.geode` and is the only copy the mod uses. It is resolved as `Mod::getResourcesDir() / "vaapi-recorder-helper"`, converted to a sandbox path, verified to be a regular file before launch (a missing bundled helper fails the start with reinstall advice), and `chmod 0755` is applied in the launch script before exec; a chmod failure is reported as the launch error with no fallback attempt. Path settings are Linux sandbox paths; `Z:\\` and `C:\\` inputs are converted by `sandbox_path` before they reach the helper. The temporary buffer directory is argv-only (`--temp-dir`: `/dev/shm` by default, or `<output-dir>/.vaapi-recorder-tmp` in Storage mode), so it does not change the v11 wire protocol.
+* The helper is bundled under `resources` in the `.geode` and is the only copy the mod uses. It is resolved as `Mod::getResourcesDir() / "vaapi-recorder-helper"`, converted to a sandbox path, verified to be a regular file before launch (a missing bundled helper fails the start with reinstall advice), and `chmod 0755` is applied in the launch script before exec; a chmod failure is reported as the launch error with no fallback attempt. Path settings are Linux sandbox paths; `Z:\\` and `C:\\` inputs are converted by `sandbox_path` before they reach the helper. The temporary buffer directory is argv-only (`--temp-dir`: `/dev/shm` by default, or `<output-dir>/.vaapi-recorder-tmp` in Storage mode), so it does not change the v12 wire protocol.
 * The encoder stays native so it can use the sandbox's ffmpeg and `/dev/dri` without Wine/libva interop.
 * Everything runs **inside** the same Flatpak sandbox, so no host process or extra permission is involved. The Windows mod never opens Unix paths itself; the ack carries the planned path and `FinalStatus` reports the path actually written to storage.
 
@@ -45,7 +44,7 @@ Finalizing -> Idle`, plus `Aborting`. `start()` does only main-thread work
 create the output folder, attach the audio DSP, allocate the frame ring, and
 create the FBO, present pass, and capture resources) and then hands the session to one owned lifecycle worker (an Arc
 task). That worker spawns the helper, connects both loopback sockets, and
-completes the v11 handshake; only then does the state become `Recording` and
+completes the v12 handshake; only then does the state become `Recording` and
 the started callback fire. `onLayerVisit()`, `requestCapture()`, and the
 auto-stop hooks require `Recording`, so frames and stop timers cannot run
 during `Starting`.
@@ -165,7 +164,7 @@ Frame emission uses simulation time, not wall time: `m_totalTime` accumulates th
 * **Game/main thread:** hooks, FBO render, PBO issue/poll/copy, reserving/publishing ring slots, settings snapshot, and capture teardown. Never touches a socket and never waits for helper startup or the workers (the stop-time PBO flush is bounded to 100 ms).
 * **FMOD audio thread:** calls the pass-through DSP, copies interleaved stereo PCM into the session's lock-free `AudioQueue`, and never allocates or waits on IPC.
 * **Lifecycle worker:** one `async::TaskHolder` task per session. It owns spawn (on
-  Arc's blocking thread pool), both coroutine connect loops, the v11 handshake,
+  Arc's blocking thread pool), both coroutine connect loops, the v12 handshake,
   the video send loop, and finalization; it waits for the session's audio worker
   before returning to `Idle`.
 * **Video worker:** the lifecycle worker itself sends real or duplicate video frames on the video socket, handles discard controls/acks, then waits for the final status.
@@ -174,16 +173,15 @@ Frame emission uses simulation time, not wall time: `m_totalTime` accumulates th
 
 ## Direct encoding settings
 
-The settings menu passes these values to the helper in the v11 handshake and on the command line:
+The settings menu passes these values to the helper in the v12 handshake and on the command line:
 
 | Setting | ffmpeg/VAAPI option | Default | Range/values |
 |---|---|---:|---|
 | CQP Quality | `-global_quality` | 20 | 1-51; lower is higher quality |
-| Async Depth | `-async_depth` | 4 | 1-64 |
-| B-frame Depth | `-b_depth` | 1 | 1-4 |
 | Keyframe Interval | `-g` | 120 frames (2 s at 60 fps) | 0.5-10 seconds, converted by Output FPS |
-| Tile Layout | `-tiles` + internal `-tile_groups 1` | Auto | Auto, 2x1, 2x2, 4x2 |
-| Record Game Audio | v11 handshake rate/channels + audio socket, `-c:a flac -sample_fmt s32` | On | stereo PCM from FMOD master mix |
+| Record Game Audio | v12 handshake rate/channels + audio socket, `-c:a flac -sample_fmt s32` | On | stereo PCM from FMOD master mix |
+
+Async depth, B-frame depth, and tile layout are not configurable and are not passed to ffmpeg; the helper leaves those options unset so ffmpeg chooses its defaults.
 
 Rate control stays fixed at CQP. `0` is not exposed for `-global_quality` because ffmpeg treats it as unset. `-low_power` is deliberately excluded: Mesa reports no usable AV1 entrypoint for it on RDNA3 here. Other AV1 VAAPI options are intentionally not in the UI because they are low-level, ineffective in CQP, or need a different rate-control design.
 

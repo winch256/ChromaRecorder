@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Protocol v11 self-test: synthetic NV12 video and float PCM on separate sockets."""
+"""Protocol v12 self-test: synthetic NV12 video and float PCM on separate sockets."""
 
 import argparse
 import array
@@ -11,7 +11,7 @@ import sys
 import time
 
 MAGIC = 0x57415231
-VERSION = 11
+VERSION = 12
 CODEC_AV1 = 2
 FINAL_FRAME_INDEX = 0xFFFFFFFF
 RESET_FRAME_INDEX = 0xFFFFFFFE
@@ -21,9 +21,9 @@ PCM = 0
 AUDIO_RESET = 1
 AUDIO_FINAL = 2
 AUDIO_ABORT = 3
-# magic, version, token, width, height, fps, quality, async depth, b depth,
-# gop, tile columns, tile rows, audio rate, audio channels
-HANDSHAKE_FMT = "<IIQ" + "I" * 11
+# magic, version, token, width, height, fps, quality, gop, audio rate,
+# audio channels
+HANDSHAKE_FMT = "<IIQ" + "I" * 7
 AUDIO_HANDSHAKE_FMT = "<IIQ"  # magic, version, token
 FRAME_FMT = "<II"
 FINISH_REQUEST_FMT = "<IQ"  # frames, audio samples
@@ -52,15 +52,6 @@ def recv_exact(sock: socket.socket, length: int) -> bytes:
             raise SystemExit(f"helper closed after {len(data)} of {length} bytes")
         data.extend(chunk)
     return bytes(data)
-
-
-def parse_tiles(value: str) -> tuple[int, int]:
-    if "x" not in value:
-        raise argparse.ArgumentTypeError("tiles must be Auto/0x0 or CxR, e.g. 2x2")
-    columns, rows = value.split("x", 1)
-    if not columns.isdigit() or not rows.isdigit():
-        raise argparse.ArgumentTypeError("tiles must be Auto/0x0 or CxR, e.g. 2x2")
-    return int(columns), int(rows)
 
 
 def frame_size(width: int, height: int) -> int:
@@ -132,11 +123,7 @@ def main() -> None:
     parser.add_argument("--fps", type=int, default=60)
     parser.add_argument("--codec", type=int, default=CODEC_AV1)
     parser.add_argument("--global-quality", type=int, default=20)
-    parser.add_argument("--async-depth", type=int, default=4)
-    parser.add_argument("--b-depth", type=int, default=1)
     parser.add_argument("--gop", type=int, default=120)
-    parser.add_argument("--tiles", type=parse_tiles, default=(0, 0))
-    parser.add_argument("--tile-groups", type=int, default=1)
     parser.add_argument("--frames", type=int, default=120)
     parser.add_argument("--audio-rate", type=int, default=48000)
     parser.add_argument("--audio-channels", type=int, default=2)
@@ -190,7 +177,6 @@ def main() -> None:
     if audio_enabled and not 1 <= audio_channels <= 8:
         raise SystemExit("audio channels must be between 1 and 8")
 
-    tile_columns, tile_rows = args.tiles
     handshake = struct.pack(
         HANDSHAKE_FMT,
         MAGIC,
@@ -200,15 +186,11 @@ def main() -> None:
         args.height,
         args.fps,
         args.global_quality,
-        args.async_depth,
-        args.b_depth,
         args.gop,
-        tile_columns,
-        tile_rows,
         audio_rate,
         audio_channels,
     )
-    assert len(handshake) == 60, len(handshake)
+    assert len(handshake) == 44, len(handshake)
     assert struct.calcsize(FRAME_FMT) == 8
     assert struct.calcsize(AUDIO_HEADER_FMT) == 20
 

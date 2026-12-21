@@ -81,13 +81,6 @@ bool boolSetting(char const* key) {
     return Mod::get()->getSettingValue<bool>(key);
 }
 
-std::pair<uint32_t, uint32_t> tileLayout(std::string const& value) {
-    if (value == "2x1") return {2, 1};
-    if (value == "2x2") return {2, 2};
-    if (value == "4x2") return {4, 2};
-    return {0, 0}; // Auto: omit -tiles entirely
-}
-
 std::string baseName(std::string const& path) {
     auto slash = path.find_last_of("/\\");
     return slash == std::string::npos ? path : path.substr(slash + 1);
@@ -242,18 +235,11 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
     settings.fps = overrides.fps
         ? std::clamp<uint32_t>(*overrides.fps, 1, 120)
         : fps;
-    settings.codec = 2; // AV1; argv-only in v11 (not a wire field)
+    settings.codec = 2; // AV1; argv-only (not a wire field)
     auto quality = static_cast<uint32_t>(std::clamp<int64_t>(intSetting("global-quality"), 1, 51));
     settings.quality = overrides.quality
         ? std::clamp<uint32_t>(*overrides.quality, 1, 51)
         : quality;
-    auto asyncDepth = static_cast<uint32_t>(std::clamp<int64_t>(intSetting("async-depth"), 1, 64));
-    settings.asyncDepth = overrides.asyncDepth
-        ? std::clamp<uint32_t>(*overrides.asyncDepth, 1, 64)
-        : asyncDepth;
-    auto bDepth = static_cast<uint32_t>(std::clamp<int64_t>(intSetting("b-depth"), 1, 4));
-    settings.bDepth = overrides.bDepth ? std::clamp<uint32_t>(*overrides.bDepth, 1, 4) : bDepth;
-
     // Users choose seconds; the wire protocol carries frames for ffmpeg -g.
     auto keyframeSeconds = std::clamp(
         overrides.keyframeSeconds.value_or(doubleSetting("keyframe-seconds")), 0.5, 10.0
@@ -267,10 +253,6 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
             )
         );
 
-    auto layout = tileLayout(overrides.tileLayout.value_or(stringSetting("tile-layout")));
-    settings.tileColumns = layout.first;
-    settings.tileRows = layout.second;
-    settings.tileGroups = 1; // Kept internal; tile layout alone is enough.
     auto queueDepth = static_cast<uint32_t>(
         std::clamp<int64_t>(intSetting("frame-queue-depth"), 1, 8)
     );

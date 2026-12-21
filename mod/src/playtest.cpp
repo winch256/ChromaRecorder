@@ -209,8 +209,6 @@ void writeReport() {
         {"levelId", static_cast<int64_t>(g_state.levelId)},
         {"source", job.levelSource},
     });
-    auto tiles = std::to_string(g_state.settings.tileColumns) + "x" +
-        std::to_string(g_state.settings.tileRows);
     auto settings = matjson::makeObject({
         {"width", static_cast<int64_t>(g_state.settings.width)},
         {"height", static_cast<int64_t>(g_state.settings.height)},
@@ -220,10 +218,7 @@ void writeReport() {
         {"forceTps", g_state.settings.forceTps},
         {"previewAtCaptureRate", g_state.settings.previewAtCaptureRate},
         {"quality", static_cast<int64_t>(g_state.settings.quality)},
-        {"asyncDepth", static_cast<int64_t>(g_state.settings.asyncDepth)},
-        {"bDepth", static_cast<int64_t>(g_state.settings.bDepth)},
         {"gop", static_cast<int64_t>(g_state.settings.gop)},
-        {"tiles", tiles},
     });
 
     auto outputs = matjson::Value::array();
@@ -505,10 +500,6 @@ bool parseJob(std::string const& text, Job& job, std::string& error) {
         std::clamp<int64_t>(jsonInt(record, "fps", 60), 1, 120));
     job.overrides.quality = static_cast<uint32_t>(
         std::clamp<int64_t>(jsonInt(record, "quality", 20), 1, 51));
-    job.overrides.asyncDepth = static_cast<uint32_t>(
-        std::clamp<int64_t>(jsonInt(record, "asyncDepth", 4), 1, 64));
-    job.overrides.bDepth = static_cast<uint32_t>(
-        std::clamp<int64_t>(jsonInt(record, "bDepth", 1), 1, 4));
     job.overrides.gop = static_cast<uint32_t>(
         std::clamp<int64_t>(jsonInt(record, "gop", 120), 1, 10000));
     job.overrides.queueDepth = static_cast<uint32_t>(
@@ -528,10 +519,15 @@ bool parseJob(std::string const& text, Job& job, std::string& error) {
                 "present the game preview";
         return false;
     }
+    if (record.isObject() && (record.contains("asyncDepth") || record.contains("bDepth") ||
+                              record.contains("tiles"))) {
+        error = "record.asyncDepth, record.bDepth, and record.tiles are no longer "
+                "supported: ffmpeg uses its default encoder tuning";
+        return false;
+    }
     // Stays unset unless the case asks explicitly, so the normal matrix
     // exercises the mod's saved/default preview policy.
     job.overrides.previewAtCaptureRate = jsonOptionalBool(record, "previewAtCaptureRate");
-    job.overrides.tileLayout = jsonString(record, "tiles", "Auto");
 
     auto output = jsonString(record, "output", "");
     if (!output.empty()) job.overrides.output = output;

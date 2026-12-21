@@ -1,6 +1,6 @@
 # Testing Checklist
 
-Run these after each build, and again after changing protocol, capture, or encoder settings. Current coverage includes the protocol v11/session-hardening work (explicit FINAL counts, NV12-only transport), the frame queue, `/dev/shm` and Storage-mode buffering, PBO readback, audio-first FMOD/FLAC capture, portable path conversion, bundled-helper packaging, and per-level/recorder state ownership.
+Run these after each build, and again after changing protocol, capture, or encoder settings. Current coverage includes the protocol v12/session-hardening work (explicit FINAL counts, NV12-only transport), the frame queue, `/dev/shm` and Storage-mode buffering, PBO readback, audio-first FMOD/FLAC capture, portable path conversion, bundled-helper packaging, and per-level/recorder state ownership.
 
 For the automated version of the in-game checks using an embedded auto level, see `docs/PLAYTEST.md` and `scripts/playtest/run.sh`.
 
@@ -42,15 +42,13 @@ install -m 0755 "$HELPER_BUILD" "$STAGED_HELPER"
 flatpak run --command=sh "$BOTTLE_APP_ID" -c \
   "'$STAGED_HELPER' --port 27183 --audio-port 27184 --token 123456789 \
    --width 640 --height 360 --fps 60 --codec 2 --global-quality 20 \
-   --async-depth 4 --b-depth 1 --gop 120 \
-   --tiles 0x0 --tile-groups 1 --output '$OUT' \
+   --gop 120 --output '$OUT' \
    --ffmpeg /usr/bin/ffmpeg --device /dev/dri/renderD128" \
    >/tmp/opencode/helper-test.log 2>&1 &
 
 python3 scripts/helper-selftest.py --port 27183 --audio-port 27184 --token 123456789 \
   --width 640 --height 360 --fps 60 --codec 2 --global-quality 20 \
-  --async-depth 4 --b-depth 1 --gop 120 --tiles 0x0 --tile-groups 1 \
-  --frames 120 --audio-rate 48000 --audio-channels 2 --output "$OUT"
+  --gop 120 --frames 120 --audio-rate 48000 --audio-channels 2 --output "$OUT"
 ```
 
 Expected client output:
@@ -73,7 +71,7 @@ ffprobe -v error -show_entries \
 
 `codec_name=av1`, `codec_type=video`, `640x360`, `nb_frames=120`, `duration=2.0`; also `codec_name=flac`, `codec_type=audio`, `sample_rate=48000`, `channels=2`, `duration=2.0`. The client generates a 440 Hz sine so audio is easy to identify. The client also verifies the ack path, the final status path over TCP, and that the final file exists on storage.
 
-Additional protocol v11 cases, each with a fresh output path and helper process:
+Additional protocol v12 cases, each with a fresh output path and helper process:
 
 * `--audio-lead`: all PCM is sent before the first video frame. It must still succeed with 96,000 samples and no `gap` in the helper log; this proves audio is not paced by frame index.
 * `--no-audio`: the helper must not open the PCM socket and the MP4 must have no audio stream.
@@ -158,9 +156,8 @@ VAAPI_PLAYTEST=1 ./container/build-mod.sh
 
 ## 3. Direct-setting and suffix checks
 
-* Repeat the self-test with `--global-quality 1 --async-depth 64 --b-depth 4 --gop 30`.
-* Repeat with `--global-quality 51 --async-depth 1 --b-depth 1 --gop 600 --tiles 2x2`.
-* Try `--tiles 4x2` and `--tiles 0x0`; both should encode successfully.
+* Repeat the self-test with `--global-quality 1 --gop 30`.
+* Repeat with `--global-quality 51 --gop 600`.
 * Create a dummy existing output file and re-run: both the ack and final status should print a `_2.mp4` path, the new video should be written there, and the original should remain untouched.
 * Confirm no warning like `No quality level set` appears in `<output>.ffmpeg.log` for valid qualities (1-51).
 * Confirm invalid values (e.g. `--global-quality 0`) are rejected by the helper with exit code 2 and a CLI error message.
@@ -189,8 +186,7 @@ rm -f "$OUT"*
 # launch the helper as in section 2, then:
 python3 scripts/helper-selftest.py --port 27183 --audio-port 27184 --token 123456789 \
   --width 640 --height 360 --fps 60 --codec 2 --global-quality 20 \
-  --async-depth 4 --b-depth 1 --gop 120 --tiles 0x0 --tile-groups 1 \
-  --frames 120 --audio-rate 48000 --audio-channels 2 \
+  --gop 120 --frames 120 --audio-rate 48000 --audio-channels 2 \
   --reset-after 30 --reset-after 60 --output "$OUT"
 ```
 
@@ -203,11 +199,11 @@ With GD running in the bottle, start a recording and check:
 * A `vaapi-recorder-helper` native process exists. The Geode log shows the generated
   `/tmp/vaapi-recorder-launch-<token>.sh` bootstrap path; that script removes
   itself before `exec`ing the helper, so no launch script is left behind.
-* Geode log shows `Recording started ... AV1 CQP ..., async_depth ..., b_depth ..., gop ..., tiles ..., audio 48000 Hz/2 ch` (or `audio disabled`) and `Audio tap attached: ... s lock-free ring` when audio is enabled.
+* Geode log shows `Recording started ... AV1 CQP ..., gop ..., audio 48000 Hz/2 ch` (or `audio disabled`) and `Audio tap attached: ... s lock-free ring` when audio is enabled.
 * The level info screen shows a small **REC** button in the top-left corner, below the back button, without covering level stats or play controls.
 * Stopping produces an in-game "Recording saved: <filename>" notice with the path from `FinalStatus` (not just the earlier ack).
 * `status.json` says `"ok": true`, the MP4 probes as AV1 plus FLAC, and playback contains both picture and game audio.
-* Changing **CQP Quality**, **Async Depth**, **B-frame Depth**, **Keyframe Interval**, **Tile Layout**, or **Record Game Audio** in the Geode settings menu changes the next recording's helper log. Changing **Automatic Stop** or **Extra Seconds After Level End** changes when the Geode log reports the automatic stop.
+* Changing **CQP Quality**, **Keyframe Interval**, or **Record Game Audio** in the Geode settings menu changes the next recording's helper log. Changing **Automatic Stop** or **Extra Seconds After Level End** changes when the Geode log reports the automatic stop. Async depth, B-frame depth, and tile layout are not settings or helper flags; ffmpeg leaves those options unset and uses its defaults.
 * No orphan helper remains after GD exits.
 
 ## 5. In-game capture

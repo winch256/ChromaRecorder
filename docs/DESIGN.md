@@ -4,7 +4,7 @@ Concise design notes: goals, key decisions, status, and risks. For the wire prot
 
 ## Status
 
-**v0.14.0 / protocol v11 (FMOD audio lockstep for normal/slow speedhacks added and plan closed 2026-12-20; Storage-backed temporary buffers added in v0.13.0; 4K60 Tier 1 + Tier 2 closed 2026-12-14; Step 2.5 quality gate passed at 60.37 dB, Step 2.6 closed with documented gate revision; single-render plan closed 2026-12-17; single-render design made the only capture pipeline in v0.12.0).** Recording always renders the active level once into the FBO and uses that render for both preview and video. The single-render and hide-preview settings were removed; preview-at-capture-rate remains an optional preview policy, off by default. v0.10.1 discards the previous attempt on a manual level restart (pause-menu Restart / the `R` shortcut), like a death respawn. Helper commit semantics/watchdog, async session start, PBO async readback, Phase 1 portable paths/packaging, and Phase 2 capture-state ownership are complete. Audio-first capture, RAM or Storage buffering, discard/abort controls, AV1 VAAPI encoding, and auto-stop modes are in place. A deterministic in-game playtest harness covers the main matrix; manual visual/audio feel checks still matter.
+**v0.15.0 / protocol v12 (Async Depth, B-frame Depth, and Tile Layout settings and helper flags removed in v0.15.0; FMOD audio lockstep for normal/slow speedhacks added and plan closed 2026-12-20 in v0.14.0; Storage-backed temporary buffers added in v0.13.0; 4K60 Tier 1 + Tier 2 closed 2026-12-14; Step 2.5 quality gate passed at 60.37 dB, Step 2.6 closed with documented gate revision; single-render plan closed 2026-12-17; single-render design made the only capture pipeline in v0.12.0).** Recording always renders the active level once into the FBO and uses that render for both preview and video. The single-render and hide-preview settings were removed; preview-at-capture-rate remains an optional preview policy, off by default. Async depth, B-frame depth, and tile layout are no longer passed to ffmpeg, so ffmpeg uses its defaults. v0.10.1 discards the previous attempt on a manual level restart (pause-menu Restart / the `R` shortcut), like a death respawn. Helper commit semantics/watchdog, async session start, PBO async readback, Phase 1 portable paths/packaging, and Phase 2 capture-state ownership are complete. Audio-first capture, RAM or Storage buffering, discard/abort controls, AV1 VAAPI encoding, and auto-stop modes are in place. A deterministic in-game playtest harness covers the main matrix; manual visual/audio feel checks still matter.
 
 ## Goal
 
@@ -26,7 +26,7 @@ Record Geometry Dash 2.2091 inside a Bottles/Wine prefix with a standalone Geode
 
 ## Protocol
 
-See `PROTOCOL.md` for the v11 wire layout, connection/session flow, commit rule,
+See `PROTOCOL.md` for the v12 wire layout, connection/session flow, commit rule,
 and validation rules. `scripts/helper-selftest.py` is the protocol
 regression harness.
 
@@ -39,5 +39,5 @@ regression harness.
 - **A/V drift from missing render frames:** understood and intentionally deferred; do not implement duplicate-frame audio-clock compensation unless requested.
 - **Speedhack clock mismatch:** video is emitted on simulation time while PCM is captured in real time. Slow speedhacks (`<= 1x`) and frame-pacing stalls now use FMOD pause-and-step lockstep (`AudioCapture`) to keep audio locked to `m_totalTime`, so both streams produce matching durations. Fast speedhacks (`> 1x`, e.g. 2x/5x) remain out of scope / deferred: FMOD cannot be paused into running faster than wall time, so the audio track stays shorter than the video there.
 - **Preview-at-capture-rate judder:** still opt-in and still judders at refresh rates that are not multiples of the capture FPS (144 Hz at 60 fps). This is a preview-policy limitation, not a capture-path choice.
-- **Temporary storage:** Storage mode needs about 2× the final video size at peak during audio mux; same-filesystem publishing uses a hard-link/unlink move, other filesystems copy. The intermediate video is a plain MP4 (no faststart rewrite), and the final mux timeout scales with video size so long recordings complete on slower disks. `--temp-dir` travels on the helper argv, not the v11 wire protocol.
+- **Temporary storage:** Storage mode needs about 2× the final video size at peak during audio mux; same-filesystem publishing uses a hard-link/unlink move, other filesystems copy. The intermediate video is a plain MP4 (no faststart rewrite), and the final mux timeout scales with video size so long recordings complete on slower disks. `--temp-dir` travels on the helper argv, not the v12 wire protocol.
 - **Single-render design checks:** the single-render pipeline is now the only one. Objective A/V sync, pause/minimize lifecycle, display-lag pacing, and shader-level/orientation checks remain required regression coverage rather than prerequisites for a toggle.

@@ -1705,12 +1705,7 @@ arc::Future<> Recorder::runLifecycleAsync(std::shared_ptr<Session> session) {
     launch.fps = session->settings.fps;
     launch.codec = session->settings.codec;
     launch.quality = session->settings.quality;
-    launch.asyncDepth = session->settings.asyncDepth;
-    launch.bDepth = session->settings.bDepth;
     launch.gop = session->settings.gop;
-    launch.tileColumns = session->settings.tileColumns;
-    launch.tileRows = session->settings.tileRows;
-    launch.tileGroups = session->settings.tileGroups;
     launch.debugTiming = session->settings.debugTiming;
 
     std::string error;
@@ -1786,12 +1781,11 @@ arc::Future<> Recorder::runLifecycleAsync(std::shared_ptr<Session> session) {
 
     session->startupTotalMs = elapsedMs(session->startBegin);
     geode::log::info(
-        "Recording started: {}x{}@{} -> {} (AV1 CQP {}, async_depth {}, b_depth {}, gop {}, "
-        "tiles {}x{}, frame queue {}, audio {}, readback {}, format {})",
+        "Recording started: {}x{}@{} -> {} (AV1 CQP {}, gop {}, frame queue {}, audio {}, "
+        "readback {}, format {})",
         session->settings.width, session->settings.height, session->settings.fps,
-        session->settings.output, session->settings.quality, session->settings.asyncDepth,
-        session->settings.bDepth, session->settings.gop, session->settings.tileColumns,
-        session->settings.tileRows, session->settings.queueDepth,
+        session->settings.output, session->settings.quality, session->settings.gop,
+        session->settings.queueDepth,
         session->settings.audioSampleRate
             ? std::to_string(session->settings.audioSampleRate) + " Hz/" +
                   std::to_string(session->settings.audioChannels) + " ch"
@@ -1934,12 +1928,11 @@ bool Recorder::start(RecorderSettings settings, std::string& error) {
     session->startupSetupMs = elapsedMs(setupBegin);
 
     geode::log::info(
-        "Recording requested: {}x{}@{} -> {} (AV1 CQP {}, async_depth {}, b_depth {}, gop {}, "
-        "tiles {}x{}, frame queue {}, audio {}, readback {}, format {})",
+        "Recording requested: {}x{}@{} -> {} (AV1 CQP {}, gop {}, frame queue {}, audio {}, "
+        "readback {}, format {})",
         session->settings.width, session->settings.height, session->settings.fps,
-        session->settings.output, session->settings.quality, session->settings.asyncDepth,
-        session->settings.bDepth, session->settings.gop, session->settings.tileColumns,
-        session->settings.tileRows, session->settings.queueDepth,
+        session->settings.output, session->settings.quality, session->settings.gop,
+        session->settings.queueDepth,
         session->settings.audioSampleRate
             ? std::to_string(session->settings.audioSampleRate) + " Hz/" +
                   std::to_string(session->settings.audioChannels) + " ch"

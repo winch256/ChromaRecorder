@@ -5,7 +5,7 @@
   },
   "id": "wing.vaapi-recorder",
   "name": "VAAPI Recorder",
-  "version": "v0.14.0",
+  "version": "v0.15.0",
   "developer": "wing",
   "description": "Records Geometry Dash on Wine with a native AV1 VAAPI helper and optional FMOD audio capture.",
   "tags": ["utility", "offline"],
@@ -119,28 +119,6 @@
         "slider": true
       }
     },
-    "async-depth": {
-      "type": "int",
-      "name": "Async Depth (-async_depth)",
-      "description": "Encoding parallelism. Higher may improve throughput; lower reduces latency and memory use.",
-      "default": 4,
-      "min": 1,
-      "max": 64,
-      "control": {
-        "slider": true
-      }
-    },
-    "b-depth": {
-      "type": "int",
-      "name": "B-frame Depth (-b_depth)",
-      "description": "Higher can improve compression at the cost of encoding work.",
-      "default": 1,
-      "min": 1,
-      "max": 4,
-      "control": {
-        "slider": true
-      }
-    },
     "keyframe-seconds": {
       "type": "float",
       "name": "Keyframe Interval (seconds)",
@@ -151,13 +129,6 @@
       "control": {
         "slider": true
       }
-    },
-    "tile-layout": {
-      "type": "string",
-      "name": "Tile Layout (-tiles)",
-      "description": "Optional AV1 tiling. Auto omits -tiles; fixed layouts can help at high resolution.",
-      "default": "Auto",
-      "one-of": ["Auto", "2x1", "2x2", "4x2"]
     },
     "buffer-title": {
       "type": "title",

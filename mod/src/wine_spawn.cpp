@@ -104,12 +104,7 @@ LaunchOutcome launchWithHelper(
     appendArg(script, "--fps", static_cast<uint64_t>(info.fps));
     appendArg(script, "--codec", static_cast<uint64_t>(info.codec));
     appendArg(script, "--global-quality", static_cast<uint64_t>(info.quality));
-    appendArg(script, "--async-depth", static_cast<uint64_t>(info.asyncDepth));
-    appendArg(script, "--b-depth", static_cast<uint64_t>(info.bDepth));
     appendArg(script, "--gop", static_cast<uint64_t>(info.gop));
-    appendArg(script, "--tiles", std::to_string(info.tileColumns) + "x" +
-                                     std::to_string(info.tileRows));
-    appendArg(script, "--tile-groups", static_cast<uint64_t>(info.tileGroups));
     appendArg(script, "--output", info.output);
     if (!info.tempDir.empty()) appendArg(script, "--temp-dir", info.tempDir);
     appendArg(script, "--ffmpeg", info.ffmpegPath);
