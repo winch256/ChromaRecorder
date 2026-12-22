@@ -48,7 +48,6 @@ On a fresh install, recording works without editing any path settings. The `.geo
 ## Known limitations
 
 * **AMD VAAPI AV1 coded size:** This stack pads 1080p to a coded `1920x1082`. Nautilus and most video players report and display the coded size, including the padded rows.
-* **Laggy levels can extend the audio tail ([issue #4](https://github.com/winch256/vaapi-recorder/issues/4)):** because the game preview can fall behind the simulation when a level is heavily GPU-bound, level-end auto-stop can let audio run longer than the intended video length. Use the stop keybind as the manual escape hatch.
 * **Music-end mode tracks music, not effects:** The level-complete fanfare is an effect. If the level song is still playing, music-end mode captures the tail naturally; if the song already ended, auto-stop falls back to the end-screen delay.
 * **FLAC in MP4:** ffmpeg/VLC handle it, but some older players may not.
 * **Fast speedhacks (`> 1x`):** Normal and slow recordings (`<= 1x`, including frame-pacing stalls) use FMOD pause-and-step lockstep so audio and video durations match. Fast speedhacks remain deferred because pausing FMOD cannot make it run faster than wall time; audio will be shorter than the simulation-time video there.

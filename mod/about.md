@@ -32,7 +32,6 @@ A buffered frame queue keeps capture from stalling gameplay; when it fills, dupl
 
 ## Known limitations
 
-* **Laggy levels can extend the audio tail ([issue #4](https://github.com/winch256/vaapi-recorder/issues/4)):** because the game preview can fall behind the simulation on a heavily loaded level, the level-end auto-stop can let audio run longer than the intended video length. Use the stop keybind as the manual escape hatch.
 * **Fast speedhacks (`> 1x`):** FMOD pause-and-step lockstep keeps audio aligned for normal and slow recordings (`<= 1x`, including frame-pacing stalls). Making FMOD run faster than wall time is not possible, so fast speedhack audio will be shorter than the video.
 * **Force High TPS cost:** the extra 240 Hz simulation substeps and PBO copy can reduce performance on a GPU-bound setup.
 * **Preview at Capture Rate:** lowers preview smoothness and adds up to about one capture frame of latency; displays whose refresh rate is not a multiple of the capture FPS (for example 144 Hz at 60 fps) will judder.

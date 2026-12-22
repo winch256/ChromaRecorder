@@ -22,7 +22,6 @@ First public release (protocol v13). Records Geometry Dash 2.2091 under Wine/Bot
 ### Known limitations
 
 * Fast speedhacks (`> 1x`) remain unsupported for audio sync; FMOD cannot run faster than wall time.
-* Laggy GPU-bound levels can let audio run longer than the intended video length because the preview/level-end screen can fall behind simulation ([issue #4](https://github.com/winch256/vaapi-recorder/issues/4)). Use the stop keybind as a manual escape hatch.
 * AMD VAAPI may pad 1080p to a coded `1920x1082`.
 * FLAC is stored inside the MP4 container; ffmpeg and VLC handle it, but some older players may not.
 * Preview at Capture Rate adds up to about one capture frame of latency and judders when the display refresh rate is not a multiple of the capture FPS (for example 144 Hz at 60 fps).
