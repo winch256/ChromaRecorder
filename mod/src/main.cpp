@@ -1,3 +1,9 @@
+// Copyright (c) 2026 wing
+// This program and the accompanying materials are made available under
+// the terms of the Eclipse Public License 2.0 which is available at
+// https://www.eclipse.org/legal/epl-2.0/
+// SPDX-License-Identifier: EPL-2.0
+
 #include <Geode/Geode.hpp>
 
 #include <Geode/loader/GameEvent.hpp>
@@ -33,6 +39,7 @@
 #include "recorder.hpp"
 #include "recording_session.hpp"
 #include "sandbox_path.hpp"
+#include "wine_spawn.hpp"
 #ifdef VAAPI_PLAYTEST
 #include "playtest.hpp"
 #endif
@@ -154,9 +161,19 @@ bool isBackgroundMusicPlaying(bool& warned) {
     return playing;
 }
 
+void notifyWineRequired() {
+    notify("VAAPI Recorder requires Wine/Bottles on Linux; native Windows is not supported",
+           geode::NotificationIcon::Warning);
+}
+
 void startRecording() {
     auto& recorder = Recorder::get();
     if (recorder.isBusy()) return;
+
+    if (!isWineRuntime()) {
+        notifyWineRequired();
+        return;
+    }
 
     auto* playLayer = PlayLayer::get();
     if (!playLayer || !playLayer->m_level) {
@@ -515,6 +532,10 @@ class $modify(RecordLevelInfoLayer, LevelInfoLayer) {
     }
 
     void activateRecord(cocos2d::CCObject* sender) {
+        if (!isWineRuntime()) {
+            notifyWineRequired();
+            return;
+        }
         Recorder::get().requestPendingRecording();
         geode::log::debug("Record button pressed; deferring start until PlayLayer is ready");
         LevelInfoLayer::onPlay(sender);
@@ -595,6 +616,11 @@ $on_game(Loaded) {
 
             if (Recorder::get().isBusy()) {
                 stopRecording();
+                return;
+            }
+
+            if (!isWineRuntime()) {
+                notifyWineRequired();
                 return;
             }
 

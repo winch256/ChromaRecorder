@@ -7,7 +7,7 @@ For the automated version of the in-game checks using an embedded auto level, se
 ## 0. Build/test setup (host)
 
 ```sh
-cd ~/gd-mod-workspace/vaapi-recorder
+cd /path/to/vaapi-recorder
 ./container/build-image.sh
 ./container/build-all.sh
 ```
@@ -415,6 +415,7 @@ history for the historical A/B numbers (golden-frame
 ## 6. Regression / compatibility
 
 * EclipseMenu remains installed and unaffected; this mod has no dependency on it.
+* Path settings are Linux paths inside the Bottles sandbox and the mod only works under Wine. Native Windows is rejected with a clear notice instead of attempting to launch the bundled Linux helper.
 * Mod loads with GD 2.2091 and Geode 6.x in the configured bottle.
 * Settings changes take effect on the next recording without restarting GD.
 * `h264_vaapi`/`hevc_vaapi` are no longer selectable; only AV1 appears in settings and helper validation.

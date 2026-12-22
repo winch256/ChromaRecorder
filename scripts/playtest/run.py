@@ -927,12 +927,12 @@ def verify(
     if handoff_cfg:
         handoff = re.search(
             r"Frame handoff: sent (\d+) \(captured (\d+), duplicated (\d+), "
-            r"dropped (\d+)\)",
+            r"queue-full (\d+), dropped (\d+)\)",
             log_text,
         )
         checks.add("log has frame handoff counters", handoff is not None)
         if handoff:
-            sent, captured, duplicated, dropped = map(int, handoff.groups())
+            sent, captured, duplicated, _queue_full, dropped = map(int, handoff.groups())
             checks.add(
                 "frame handoff sent covers captured",
                 sent >= captured,

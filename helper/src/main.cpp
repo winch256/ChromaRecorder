@@ -1,3 +1,9 @@
+// Copyright (c) 2026 wing
+// This program and the accompanying materials are made available under
+// the terms of the Eclipse Public License 2.0 which is available at
+// https://www.eclipse.org/legal/epl-2.0/
+// SPDX-License-Identifier: EPL-2.0
+
 // Native VAAPI encoder helper for the Wine Geometry Dash recorder prototype.
 // Receives framed NV12 frames over loopback TCP and pipes them into ffmpeg.
 // AV1 VAAPI is the only encoder exposed; quality is CQP via -global_quality.

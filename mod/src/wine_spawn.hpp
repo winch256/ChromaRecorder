@@ -1,3 +1,9 @@
+// Copyright (c) 2026 wing
+// This program and the accompanying materials are made available under
+// the terms of the Eclipse Public License 2.0 which is available at
+// https://www.eclipse.org/legal/epl-2.0/
+// SPDX-License-Identifier: EPL-2.0
+
 #pragma once
 
 #include <cstdint>
@@ -28,6 +34,11 @@ struct LaunchInfo {
     bool vbaq = true;
     bool debugTiming = false;
 };
+
+/// True when the mod is running under Wine (for example inside Bottles) rather
+/// than native Windows. The bundled helper and its `start /unix` launch path
+/// only exist in a Wine prefix.
+bool isWineRuntime();
 
 /// Launches the native Linux helper from the Windows mod through Wine's
 /// `start /unix`. A generated /tmp bootstrap script carries all arguments so

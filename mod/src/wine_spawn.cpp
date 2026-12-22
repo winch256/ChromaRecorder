@@ -1,3 +1,9 @@
+// Copyright (c) 2026 wing
+// This program and the accompanying materials are made available under
+// the terms of the Eclipse Public License 2.0 which is available at
+// https://www.eclipse.org/legal/epl-2.0/
+// SPDX-License-Identifier: EPL-2.0
+
 #include "wine_spawn.hpp"
 
 #include <Geode/loader/Log.hpp>
@@ -177,6 +183,13 @@ LaunchOutcome launchWithHelper(
 }
 
 } // namespace
+
+bool isWineRuntime() {
+    // Wine exports wine_get_version from its ntdll. Native Windows ntdll does
+    // not, so this stays false there without probing for Wine-specific paths.
+    HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+    return ntdll && GetProcAddress(ntdll, "wine_get_version") != nullptr;
+}
 
 bool spawnHelper(LaunchInfo const& info, std::string& error) {
     // Exactly one attempt, with the bundled helper. The chmod status file

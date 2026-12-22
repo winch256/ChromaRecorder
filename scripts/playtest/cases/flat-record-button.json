@@ -22,7 +22,7 @@
     "requireCompletedLevel": true,
     "requireStatus": true,
     "requireRecordButton": true,
-    "notificationTexts": ["Recording started.", "Recording saved:"],
+    "notificationTexts": ["Recording started", "Recording saved:"],
     "notificationIcons": ["success"],
     "discards": 0,
     "minDurationSeconds": 3.0,

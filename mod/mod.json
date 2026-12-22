@@ -5,9 +5,9 @@
   },
   "id": "wing.vaapi-recorder",
   "name": "VAAPI Recorder",
-  "version": "v0.16.0",
+  "version": "v1.0.0",
   "developer": "wing",
-  "description": "Records Geometry Dash on Wine with a native AV1 VAAPI helper and optional FMOD audio capture.",
+  "description": "Records Geometry Dash under Wine/Bottles on Linux with a native AV1 VAAPI helper and optional FMOD audio capture.",
   "tags": ["utility", "offline"],
   "links": {
     "source": "https://github.com/winch256/vaapi-recorder"
@@ -84,7 +84,7 @@
     "frame-queue-depth": {
       "type": "int",
       "name": "Frame Queue Depth",
-      "description": "Buffered frames between capture and IPC. Higher values smooth out socket stalls but use more RAM (about 12 MB per frame at 4K in NV12 mode); when full, the recorder sends duplicate frames instead of blocking gameplay.",
+      "description": "Buffered frames between capture and IPC. Higher values smooth out socket stalls but use more RAM (about 12 MB per frame at 4K in NV12); when full, the recorder sends duplicate frames instead of blocking gameplay.",
       "default": 8,
       "min": 1,
       "max": 8,
@@ -141,7 +141,7 @@
     "keyframe-seconds": {
       "type": "float",
       "name": "Keyframe Interval (seconds)",
-      "description": "Shorter intervals are easier to seek and edit. Higher intervals reduces file sizes.",
+      "description": "Shorter intervals are easier to seek and edit; longer intervals reduce file size.",
       "default": 2.0,
       "min": 0.5,
       "max": 10.0,
@@ -156,7 +156,7 @@
     "buffer-location": {
       "type": "string",
       "name": "Temporary Buffer Location",
-      "description": "Where the video is stored before a saving the video. RAM is fast but has limited size. Storage supports much longer recordings but is less durable. RAM stores video in /dev/shm. Storage stores video in .vaapi-recorder-tmp and publishes with an instant same-filesystem move.",
+      "description": "Where temporary video/audio files are stored before the finished recording is published. RAM is fast but limited by /dev/shm; Storage removes that limit by using a hidden .vaapi-recorder-tmp folder beside the output and publishes with an instant same-filesystem move.",
       "default": "RAM",
       "one-of": ["RAM", "Storage"]
     },

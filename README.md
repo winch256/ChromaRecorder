@@ -2,12 +2,23 @@
 
 Standalone Geometry Dash recording mod for Linux/Wine/Bottles with a native AV1 VAAPI hardware-encoding helper.
 
-**Status:** v0.16.0, protocol v13. v0.16.0 adds Encoder Preset, Pre-Encode, and VBAQ settings packed into ffmpeg `-compression_level`, defaulting to the AMD-recommended Balance/on/on combination (`1`, equivalent to `27`). v0.15.0 removes the Async Depth, B-frame Depth, and Tile Layout settings and their helper flags, leaving those ffmpeg encoder options unset so ffmpeg uses its defaults. v0.14.0 added FMOD pause-and-step audio lockstep for normal and slow recordings (`<= 1x`, including frame-pacing stalls), so normal-speed audio matches simulation-time video on slow speedhacks (`0.25x`, `0.5x`); fast speedhacks (`> 1x`) remain deferred. v0.13.0 added opt-in Storage-backed temporary buffers for recordings that exceed `/dev/shm` and fixed long-recording finalization by avoiding the intermediate faststart rewrite. The visit-owned single-render capture pipeline is the only recording design; the single-render and hide-preview settings were removed. Preview-at-capture-rate remains an optional preview policy, off by default. The 4K60 performance plan is closed: Tier 1 (1 MiB helper pipe, FIFO duplicate revert, queue/PBO defaults raised to 8/5) and Tier 2 (GPU BT.601 NV12 conversion + transport, verified at 60.37 dB plane PSNR vs swscale) are complete. In the original Step 2.6 gate configuration, Power Point captures 100% at 4K60; DEGAUSS captures 86.9% human-played / 94.1% bot run with preview suppressed with correct pacing — the residual bound there is that level's GPU load, not recorder transport (see the Step 2.6 result in the project history). Optional sparse tick-indexed CFR (Step 2.7) remains deferred. Audio-first AV1+FLAC recording works through Wine; deterministic in-game playtests cover the main matrix, with manual visual/audio feel checks still useful.
+**Status:** v1.0.0, protocol v13. First public release. v1.0.0 adds the Encoder Preset, Pre-Encode, and VBAQ controls (packed into ffmpeg `-compression_level`, defaulting to the AMD-recommended Balance/on/on combination), removes the Async Depth / B-frame Depth / Tile Layout settings, and adds FMOD pause-and-step audio lockstep for normal and slow recordings (`<= 1x`) plus opt-in Storage-backed temporary buffers. The visit-owned single-render capture pipeline is the only recording design. See `CHANGELOG.md` for the full history.
 
-## Quick start
+**Linux/Wine/Bottles only:** this mod runs Geometry Dash under Wine in a Linux Bottles prefix. Native Windows is not supported; the bundled helper is a native Linux ELF launched through Wine's `start /unix`.
+
+## Installation (players)
+
+1. Install [Geode](https://geode-sdk.org/) for Geometry Dash 2.2091 under Wine/Bottles.
+2. Download `wing.vaapi-recorder.geode` from the latest GitHub release and place it in the game's `geode/mods` folder.
+3. Record using the **REC** button on a level's info screen or **Ctrl+Shift+R** inside a level.
+
+The `.geode` bundles the native helper; no path setup is needed. See **Requirements** below.
+
+## Quick start (developers)
 
 ```sh
-cd ~/gd-mod-workspace/vaapi-recorder
+git clone https://github.com/winch256/vaapi-recorder.git
+cd vaapi-recorder
 
 # One-time: build the local container image, then both artifacts
 ./container/build-all.sh
@@ -37,6 +48,7 @@ On a fresh install, recording works without editing any path settings. The `.geo
 ## Known limitations
 
 * **AMD VAAPI AV1 coded size:** This stack pads 1080p to a coded `1920x1082`. Nautilus and most video players report and display the coded size, including the padded rows.
+* **Laggy levels can extend the audio tail ([issue #4](https://github.com/winch256/vaapi-recorder/issues/4)):** because the game preview can fall behind the simulation when a level is heavily GPU-bound, level-end auto-stop can let audio run longer than the intended video length. Use the stop keybind as the manual escape hatch.
 * **Music-end mode tracks music, not effects:** The level-complete fanfare is an effect. If the level song is still playing, music-end mode captures the tail naturally; if the song already ended, auto-stop falls back to the end-screen delay.
 * **FLAC in MP4:** ffmpeg/VLC handle it, but some older players may not.
 * **Fast speedhacks (`> 1x`):** Normal and slow recordings (`<= 1x`, including frame-pacing stalls) use FMOD pause-and-step lockstep so audio and video durations match. Fast speedhacks remain deferred because pausing FMOD cannot make it run faster than wall time; audio will be shorter than the simulation-time video there.
@@ -44,12 +56,23 @@ On a fresh install, recording works without editing any path settings. The `.geo
 * **Preview at capture rate:** This opt-in mode lowers game-layer preview smoothness to the capture FPS and adds up to about one capture frame of input latency (up to ~16.7 ms at 60 fps), and UI outside the level still updates at display rate. It repeats cleanly when the display refresh is a multiple of the capture FPS (120/240 Hz at 60 fps); 144 Hz at 60 fps judders because 144/60 is not an integer. Leave it off for normal play unless needed on a high-refresh display.
 * **Temporary buffer space:** RAM mode is limited by `/dev/shm` (and RAM). Storage mode removes that limit; while audio is muxed the encoded video, muxed MP4, and PCM coexist briefly, so allow roughly 2× the final video size plus ~23 MB/min for PCM. Publishing uses a same-filesystem move and needs no extra space. Files are private (`0600`) while temporary, and a startup sweep removes stale `vaapi-recorder-*` files older than 24 hours.
 * **Paths:** Path settings are Linux paths inside the Bottles sandbox. `Z:\...` and `C:\...` paths are converted automatically, and helper/output paths may contain spaces and shell metacharacters; the mod passes them through a generated `Z:\tmp` bootstrap script rather than the `start /unix` command line. Very long paths are still limited by the sandbox filesystem.
-* **Windows/Wine only:** The mod is a Geode Windows DLL; the helper is a native Linux ELF inside the Bottles sandbox.
+* **Windows/Wine only:** The mod is a Geode Windows DLL; the helper is a native Linux ELF inside the Bottles sandbox. **Native Windows is not supported** and recording start fails with a clear notice outside Wine.
+
+## Requirements
+
+* Geometry Dash 2.2091 (Windows) under Wine in a Bottles prefix on Linux.
+* A Linux VAAPI-capable AMD GPU with `/dev/dri/renderD128` accessible to Bottles.
+* `ffmpeg` inside the Bottles sandbox with `av1_vaapi`.
+
+## License
+
+Eclipse Public License - v2.0. See `LICENSE.md`.
 
 ## Layout
 
 | Path | Purpose |
 |---|---|
+| `CHANGELOG.md` | Release history and known limitations |
 | `docs/DESIGN.md` | Design notes: goals, key decisions, status, risks |
 | `docs/ARCHITECTURE.md` | Runtime process/data-flow design and failure handling |
 | `docs/PROTOCOL.md` | Wire protocol layout, session flow, validation, and versioning |
@@ -69,3 +92,4 @@ On a fresh install, recording works without editing any path settings. The `.geo
 * Encoding runs inside the Bottles sandbox using its ffmpeg and `/dev/dri/renderD128`.
 * Video IPC uses `ipc-port` (27183 by default); PCM uses the adjacent port (27184).
 * `container/env.sh` centralizes bottle paths; update it if your bottle path differs.
+* Native Windows is rejected at recording start with a notice instead of attempting to launch the bundled Linux helper.

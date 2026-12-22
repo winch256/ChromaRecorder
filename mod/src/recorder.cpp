@@ -1,3 +1,9 @@
+// Copyright (c) 2026 wing
+// This program and the accompanying materials are made available under
+// the terms of the Eclipse Public License 2.0 which is available at
+// https://www.eclipse.org/legal/epl-2.0/
+// SPDX-License-Identifier: EPL-2.0
+
 #include "recorder.hpp"
 
 #include "audio.hpp"
@@ -1853,6 +1859,10 @@ arc::Future<> Recorder::runLifecycleAsync(std::shared_ptr<Session> session) {
 }
 
 bool Recorder::start(RecorderSettings settings, std::string& error) {
+    if (!isWineRuntime()) {
+        error = "VAAPI Recorder requires Wine/Bottles on Linux (native Windows is not supported).";
+        return false;
+    }
     if (!prepareRecorderPaths(settings, error)) {
         return false;
     }
