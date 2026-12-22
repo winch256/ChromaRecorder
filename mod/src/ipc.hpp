@@ -19,7 +19,7 @@
 
 #include <optional>
 
-namespace vaapi_recorder {
+namespace chroma_recorder {
 
 struct StreamSettings {
     uint32_t width = 0;
@@ -114,4 +114,4 @@ private:
     std::atomic<bool> const* m_cancel = nullptr;
 };
 
-} // namespace vaapi_recorder
+} // namespace chroma_recorder

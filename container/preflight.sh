@@ -17,7 +17,7 @@ if [ -r /dev/dri/renderD128 ]; then ok "/dev/dri/renderD128 readable"; else bad 
 if command -v ffmpeg >/dev/null 2>&1; then
     HOST_ENCODERS="$(ffmpeg -hide_banner -encoders 2>/dev/null || true)"
     if grep -q " av1_vaapi " <<<"$HOST_ENCODERS"; then ok "host ffmpeg has av1_vaapi"; else bad "host ffmpeg missing av1_vaapi"; fi
-    OUT="${TMPDIR:-/tmp}/vaapi-preflight-host.mp4"
+    OUT="${TMPDIR:-/tmp}/chromarecorder-preflight-host.mp4"
     if ffmpeg -hide_banner -loglevel error -vaapi_device /dev/dri/renderD128 \
         -f lavfi -i testsrc=size=640x360:rate=30 -frames:v 10 \
         -vf format=nv12,hwupload -c:v av1_vaapi -rc_mode CQP -global_quality 20 \
@@ -34,7 +34,7 @@ section "Bottles paths"
 for p in "$BOTTLE_PREFIX" "$GD_DIR/GeometryDash.exe" "$GD_DIR/geode/mods"; do
     if [ -e "$p" ]; then ok "$p"; else bad "$p missing"; fi
 done
-BUNDLED_HELPER="$RECORDER_ROOT/mod/resources/vaapi-recorder-helper"
+BUNDLED_HELPER="$RECORDER_ROOT/mod/resources/chromarecorder-helper"
 if [ -x "$BUNDLED_HELPER" ]; then ok "bundled helper staged at $BUNDLED_HELPER"; else warn "bundled helper not staged yet (run ./container/build-all.sh)"; fi
 
 section "Bottles sandbox ffmpeg / VAAPI"
@@ -43,8 +43,8 @@ ffmpeg -hide_banner -encoders 2>/dev/null | grep -q " av1_vaapi " || exit 3
 ffmpeg -hide_banner -loglevel error -vaapi_device /dev/dri/renderD128 \
   -f lavfi -i testsrc=size=640x360:rate=30 -frames:v 10 \
   -vf format=nv12,hwupload -c:v av1_vaapi -rc_mode CQP -global_quality 20 \
-  -y /tmp/vaapi-preflight-sandbox.mp4
-ffprobe -v error -show_entries stream=codec_name -of csv=p=0 /tmp/vaapi-preflight-sandbox.mp4 | grep -q av1'
+  -y /tmp/chromarecorder-preflight-sandbox.mp4
+ffprobe -v error -show_entries stream=codec_name -of csv=p=0 /tmp/chromarecorder-preflight-sandbox.mp4 | grep -q av1'
 if flatpak run --command=sh "$BOTTLE_APP_ID" -c "$SANDBOX_TEST" >/dev/null 2>&1; then
     ok "sandbox ffmpeg + VAAPI encode succeeded"
 else

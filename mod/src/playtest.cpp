@@ -4,7 +4,7 @@
 // https://www.eclipse.org/legal/epl-2.0/
 // SPDX-License-Identifier: EPL-2.0
 
-#ifdef VAAPI_PLAYTEST
+#ifdef CHROMARECORDER_PLAYTEST
 
 #include "playtest.hpp"
 
@@ -34,13 +34,13 @@
 #include <utility>
 #include <vector>
 
-namespace vaapi_recorder::playtest {
+namespace chroma_recorder::playtest {
 
 namespace {
 
-constexpr char const* kJobPath = "C:/vaapi-recorder-playtest/job.json";
-constexpr char const* kJobUsedPath = "C:/vaapi-recorder-playtest/job.json.used";
-constexpr char const* kReportPath = "C:/vaapi-recorder-playtest/report.json";
+constexpr char const* kJobPath = "C:/chromarecorder-playtest/job.json";
+constexpr char const* kJobUsedPath = "C:/chromarecorder-playtest/job.json.used";
+constexpr char const* kReportPath = "C:/chromarecorder-playtest/report.json";
 
 struct Action {
     uint64_t atFrame = 0;
@@ -508,15 +508,15 @@ bool parseJob(std::string const& text, Job& job, std::string& error) {
     } else {
         job.levelSource = "embedded";
         if (embedded == "auto_death") {
-            job.levelName = "VAAPI Auto Death";
+            job.levelName = "Chroma Auto Death";
             job.levelId = 7770002;
             if (job.levelString.empty()) job.levelString = makeAutoDeathLevel();
         } else if (embedded == "auto_shader") {
-            job.levelName = "VAAPI Auto Shader";
+            job.levelName = "Chroma Auto Shader";
             job.levelId = 7770003;
             if (job.levelString.empty()) job.levelString = makeAutoShaderLevel();
         } else {
-            job.levelName = "VAAPI Auto";
+            job.levelName = "Chroma Auto";
             job.levelId = 7770001;
             if (job.levelString.empty()) job.levelString = kAutoFlat;
         }
@@ -639,7 +639,7 @@ void loadJob() {
     }
 
     g_state.active = true;
-    if (g_state.job.levelName.empty()) g_state.job.levelName = "VAAPI Auto";
+    if (g_state.job.levelName.empty()) g_state.job.levelName = "Chroma Auto";
     geode::log::info("PLAYTEST ready job={}", g_state.job.id);
     renameJobOutOfTheWay();
 }
@@ -650,7 +650,7 @@ void loadEmbeddedLevel() {
         failJob("loadLevel", "GJGameLevel::create() returned null");
         return;
     }
-    level->m_levelName = g_state.job.levelName.empty() ? "VAAPI Auto" : g_state.job.levelName;
+    level->m_levelName = g_state.job.levelName.empty() ? "Chroma Auto" : g_state.job.levelName;
     level->m_levelID = g_state.job.levelId;
     level->m_levelString = g_state.job.levelString;
     level->m_levelType = GJLevelType::Saved;
@@ -985,6 +985,6 @@ bool ownsRecordButtonStart() {
     return g_state.active && g_state.viaRecordButton && !g_state.reportWritten;
 }
 
-} // namespace vaapi_recorder::playtest
+} // namespace chroma_recorder::playtest
 
 #endif

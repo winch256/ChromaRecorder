@@ -14,7 +14,7 @@ podman run --rm \
         # Fully static glibc gets SIGSYS under Wine start /unix, so use the
         # sandbox libc but bundle the C++ runtimes.
         clang++ -std=c++17 -O2 -Wall -Wextra -static-libstdc++ -static-libgcc \
-            helper/src/*.cpp -o helper/bin/vaapi-recorder-helper
+            helper/src/*.cpp -o helper/bin/chromarecorder-helper
         chown -R "$HOST_UID:$HOST_GID" helper/bin
     '
 

@@ -11,7 +11,7 @@
 
 #include "../../shared/protocol.hpp"
 
-namespace vaapi_recorder {
+namespace chroma_recorder {
 
 struct LaunchInfo {
     std::string helperPath;
@@ -46,4 +46,4 @@ bool isWineRuntime();
 /// stays space-free.
 bool spawnHelper(LaunchInfo const& info, std::string& error);
 
-} // namespace vaapi_recorder
+} // namespace chroma_recorder

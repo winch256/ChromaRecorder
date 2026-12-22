@@ -3,22 +3,22 @@
   "gd": {
     "win": "2.2091"
   },
-  "id": "wing.vaapi-recorder",
-  "name": "VAAPI Recorder",
+  "id": "wing.chromarecorder",
+  "name": "ChromaRecorder",
   "version": "v1.0.0",
   "developer": "wing",
   "description": "Records Geometry Dash under Wine/Bottles on Linux with a native AV1 VAAPI helper and optional FMOD audio capture.",
   "tags": ["utility", "offline"],
   "links": {
-    "source": "https://github.com/winch256/vaapi-recorder"
+    "source": "https://github.com/winch256/ChromaRecorder"
   },
   "issues": {
     "info": "Report bugs and feature requests on the GitHub issue tracker.",
-    "url": "https://github.com/winch256/vaapi-recorder/issues"
+    "url": "https://github.com/winch256/ChromaRecorder/issues"
   },
   "resources": {
     "files": [
-      "resources/vaapi-recorder-helper"
+      "resources/chromarecorder-helper"
     ]
   },
   "settings": {
@@ -156,7 +156,7 @@
     "buffer-location": {
       "type": "string",
       "name": "Temporary Buffer Location",
-      "description": "Where temporary video/audio files are stored before the finished recording is published. RAM is fast but limited by /dev/shm; Storage removes that limit by using a hidden .vaapi-recorder-tmp folder beside the output and publishes with an instant same-filesystem move.",
+      "description": "Where temporary video/audio files are stored before the finished recording is published. RAM is fast but limited by /dev/shm; Storage removes that limit by using a hidden .chromarecorder-tmp folder beside the output and publishes with an instant same-filesystem move.",
       "default": "RAM",
       "one-of": ["RAM", "Storage"]
     },

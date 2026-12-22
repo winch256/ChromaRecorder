@@ -7,15 +7,15 @@ For the automated version of the in-game checks using an embedded auto level, se
 ## 0. Build/test setup (host)
 
 ```sh
-cd /path/to/vaapi-recorder
+cd /path/to/ChromaRecorder
 ./container/build-image.sh
 ./container/build-all.sh
 ```
 
 Expected:
 
-* `mod/build-win/wing.vaapi-recorder.geode` exists.
-* `helper/bin/vaapi-recorder-helper` is a native ELF with bundled C++ runtimes, owned by your user.
+* `mod/build-win/wing.chromarecorder.geode` exists.
+* `helper/bin/chromarecorder-helper` is a native ELF with bundled C++ runtimes, owned by your user.
 
 ## 1. Preflight (host + Bottles sandbox)
 
@@ -23,7 +23,7 @@ Expected:
 ./container/preflight.sh
 ```
 
-Checks: Podman image, host/sandbox `av1_vaapi`, CQP `-global_quality` encode, Bottles paths, Wine `start /unix`, and bundled-helper staging state (`mod/resources/vaapi-recorder-helper`).
+Checks: Podman image, host/sandbox `av1_vaapi`, CQP `-global_quality` encode, Bottles paths, Wine `start /unix`, and bundled-helper staging state (`mod/resources/chromarecorder-helper`).
 
 ## 2. Helper protocol self-test
 
@@ -35,8 +35,8 @@ OUT="$OUTPUT_DIR/protocol-test.mp4"
 rm -f "$OUT"*
 # The sandbox cannot see helper/bin, so stage a fresh copy into the bottle
 # (the same staging run-helper-tests.sh does in Flatpak mode).
-mkdir -p "$BOTTLE_PREFIX/drive_c/vaapi-recorder-helper-tests"
-STAGED_HELPER="$BOTTLE_PREFIX/drive_c/vaapi-recorder-helper-tests/vaapi-recorder-helper"
+mkdir -p "$BOTTLE_PREFIX/drive_c/chromarecorder-helper-tests"
+STAGED_HELPER="$BOTTLE_PREFIX/drive_c/chromarecorder-helper-tests/chromarecorder-helper"
 install -m 0755 "$HELPER_BUILD" "$STAGED_HELPER"
 
 flatpak run --command=sh "$BOTTLE_APP_ID" -c \
@@ -118,7 +118,7 @@ median of 49.22 fps the same session; do not compare future numbers against
 the RGBA baselines.) The helper receive loop is no longer
 the bottleneck at NV12 sizes. Run several times and compare medians; synthetic
 content is a pipeline ceiling, not a DEGAUSS measurement. Artifacts are kept
-under `<bottle>/drive_c/vaapi-recorder-throughput/`.
+under `<bottle>/drive_c/chromarecorder-throughput/`.
 
 The baseline of record, including the measured in-game rows and the full
 throughput table, is retained in the project history.
@@ -126,11 +126,11 @@ throughput table, is retained in the project history.
 ### Temporary buffering check (RAM and Storage)
 
 ```sh
-ls /dev/shm/vaapi-recorder-* 2>/dev/null || echo 'no RAM temp files left'
-ls "$OUTPUT_DIR/.vaapi-recorder-tmp"/vaapi-recorder-* 2>/dev/null || echo 'no storage temp files left'
+ls /dev/shm/chromarecorder-* 2>/dev/null || echo 'no RAM temp files left'
+ls "$OUTPUT_DIR/.chromarecorder-tmp"/chromarecorder-* 2>/dev/null || echo 'no storage temp files left'
 ```
 
-Expected: no leftover `vaapi-recorder-*` files in the temp directory after the helper exits. With **Temporary Buffer Location** = RAM (default), while an audio recording is active `/dev/shm/vaapi-recorder-XXXXXX` (video), `.pcm`, and `.log` should exist, and nothing appears in the output directory until publishing. With Storage, the same four files appear in `<output-directory>/.vaapi-recorder-tmp` instead and `/dev/shm` stays empty; the helper log reports `buffering video and audio in <temp-dir>`. Temporary files are mode `0600`, and the published MP4 is `0644`. The PCM file grows continuously on the dedicated audio socket, and after video finalization a `.mux.mp4` appears briefly. The helper log must report `PCM buffered: N samples, stale 0, gap 0` for a normal run. No output MP4 should appear in `OUTPUT_DIR` until ffmpeg and the mux both succeed.
+Expected: no leftover `chromarecorder-*` files in the temp directory after the helper exits. With **Temporary Buffer Location** = RAM (default), while an audio recording is active `/dev/shm/chromarecorder-XXXXXX` (video), `.pcm`, and `.log` should exist, and nothing appears in the output directory until publishing. With Storage, the same four files appear in `<output-directory>/.chromarecorder-tmp` instead and `/dev/shm` stays empty; the helper log reports `buffering video and audio in <temp-dir>`. Temporary files are mode `0600`, and the published MP4 is `0644`. The PCM file grows continuously on the dedicated audio socket, and after video finalization a `.mux.mp4` appears briefly. The helper log must report `PCM buffered: N samples, stale 0, gap 0` for a normal run. No output MP4 should appear in `OUTPUT_DIR` until ffmpeg and the mux both succeed.
 
 ### Async IPC wrapper test
 
@@ -150,7 +150,7 @@ The lifecycle and audio workers run on the Arc runtime in every build. To run
 the playtest suite against them, build and install a harness build:
 
 ```sh
-VAAPI_PLAYTEST=1 ./container/build-mod.sh
+CHROMARECORDER_PLAYTEST=1 ./container/build-mod.sh
 ./scripts/playtest/run.sh --install --case async-start
 ```
 
@@ -191,14 +191,14 @@ python3 scripts/helper-selftest.py --port 27183 --audio-port 27184 --token 12345
   --reset-after 30 --reset-after 60 --output "$OUT"
 ```
 
-Expected client output includes `discarded 30 frames; continuing generation 1 at ...` then `discarded 60 frames; continuing generation 2 at ...`, with final `frames: 60` — only the surviving attempt. Confirm the final `.status.json` reports `ok: true`, the helper log contains two `discarding attempt` lines and `PCM buffered: 48000 samples, stale 0, gap 0`, the final MP4 has one video and one audio stream both one second long, no partial file from a discarded attempt remains in the output directory, and no stale `/dev/shm/vaapi-recorder-*` file remains. Omit the second `--reset-after` for a single discard, and repeat with `--no-audio` to check video-only discard.
+Expected client output includes `discarded 30 frames; continuing generation 1 at ...` then `discarded 60 frames; continuing generation 2 at ...`, with final `frames: 60` — only the surviving attempt. Confirm the final `.status.json` reports `ok: true`, the helper log contains two `discarding attempt` lines and `PCM buffered: 48000 samples, stale 0, gap 0`, the final MP4 has one video and one audio stream both one second long, no partial file from a discarded attempt remains in the output directory, and no stale `/dev/shm/chromarecorder-*` file remains. Omit the second `--reset-after` for a single discard, and repeat with `--no-audio` to check video-only discard.
 
 ## 4. Wine launch / IPC smoke test
 
 With GD running in the bottle, start a recording and check:
 
-* A `vaapi-recorder-helper` native process exists. The Geode log shows the generated
-  `/tmp/vaapi-recorder-launch-<token>.sh` bootstrap path; that script removes
+* A `chromarecorder-helper` native process exists. The Geode log shows the generated
+  `/tmp/chromarecorder-launch-<token>.sh` bootstrap path; that script removes
   itself before `exec`ing the helper, so no launch script is left behind.
 * Geode log shows `Recording started ... AV1 CQP ..., gop ..., preset ..., pre-encode ..., vbaq ..., audio 48000 Hz/2 ch` (or `audio disabled`) and `Audio tap attached: ... s lock-free ring` when audio is enabled.
 * The level info screen shows a small **REC** button in the top-left corner, below the back button, without covering level stats or play controls.
@@ -213,7 +213,7 @@ With GD running in the bottle, start a recording and check:
 
 * Fresh bottle: install with `scripts/install.sh`, do not edit any path setting,
   and record. Confirm the bundled helper is used, `install-defaults.json` was
-  written under `geode/config/wing.vaapi-recorder/` (only `winePrefix` and
+  written under `geode/config/wing.chromarecorder/` (only `winePrefix` and
   `outputDirectory`; there is no helper-path seed), and the MP4 appears in the
   installer-created output folder.
 * Delete `install-defaults.json` and record again. Confirm recording still
@@ -256,7 +256,7 @@ background helper launch.
   project history.
 * Press the stop keybind immediately after starting, before "Recording started."
   appears. Confirm "Recording cancelled; footage discarded.", no MP4/status/log
-  artifact, no `vaapi-recorder-helper` process, and that Idle is reached without
+  artifact, no `chromarecorder-helper` process, and that Idle is reached without
   waiting for a helper timeout. Repeat while the log shows the helper has spawned
   but before the handshake completes.
 * Stop a take and immediately start another. Confirm the start is refused with
@@ -276,7 +276,7 @@ background helper launch.
   and confirm the helper receives the exact path, the file is written there,
   and no shell error appears in the helper log.
 * Quit GD while Starting and again while Recording. Confirm the helper exits and
-  no `/dev/shm/vaapi-recorder-*`, MP4, or status artifact from the aborted take
+  no `/dev/shm/chromarecorder-*`, MP4, or status artifact from the aborted take
   remains.
 
 ### PBO readback check

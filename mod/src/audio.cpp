@@ -13,7 +13,7 @@
 #include <cstring>
 #include <fmod_errors.h>
 
-namespace vaapi_recorder {
+namespace chroma_recorder {
 
 namespace {
 
@@ -268,7 +268,7 @@ bool AudioCapture::start(AudioQueue* queue, uint32_t& sampleRate, uint32_t& chan
 
     FMOD_DSP_DESCRIPTION description{};
     description.pluginsdkversion = FMOD_PLUGIN_SDK_VERSION;
-    std::strncpy(description.name, "VAAPI Recorder Tap", sizeof(description.name) - 1);
+    std::strncpy(description.name, "ChromaRecorder Tap", sizeof(description.name) - 1);
     description.version = 1;
     description.numinputbuffers = 1;
     description.numoutputbuffers = 1;
@@ -346,4 +346,4 @@ void AudioCapture::syncToSimulationTime(float simTimeSeconds) {
     }
 }
 
-} // namespace vaapi_recorder
+} // namespace chroma_recorder

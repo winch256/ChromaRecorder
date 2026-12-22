@@ -40,22 +40,22 @@
 #include "recording_session.hpp"
 #include "sandbox_path.hpp"
 #include "wine_spawn.hpp"
-#ifdef VAAPI_PLAYTEST
+#ifdef CHROMARECORDER_PLAYTEST
 #include "playtest.hpp"
 #endif
 #include "../../shared/protocol.hpp"
 
 using namespace geode::prelude;
-using namespace vaapi_recorder;
+using namespace chroma_recorder;
 
 namespace {
 
 void notify(std::string const& text, geode::NotificationIcon icon) {
-#ifdef VAAPI_PLAYTEST
+#ifdef CHROMARECORDER_PLAYTEST
     auto iconName = icon == geode::NotificationIcon::Success ? "success" :
         icon == geode::NotificationIcon::Error ? "error" :
         icon == geode::NotificationIcon::Warning ? "warning" : "info";
-    vaapi_recorder::playtest::onNotification(text, iconName);
+    chroma_recorder::playtest::onNotification(text, iconName);
 #endif
     geode::queueInMainThread([text, icon] {
         geode::Notification::create(text, icon, 3.f)->show();
@@ -162,7 +162,7 @@ bool isBackgroundMusicPlaying(bool& warned) {
 }
 
 void notifyWineRequired() {
-    notify("VAAPI Recorder requires Wine/Bottles on Linux; native Windows is not supported",
+    notify("ChromaRecorder requires Wine/Bottles on Linux; native Windows is not supported",
            geode::NotificationIcon::Warning);
 }
 
@@ -228,8 +228,8 @@ void consumePendingRecord() {
     if (!playLayer || !playLayer->m_level) return;
 
     recorder.clearPendingRecording();
-#ifdef VAAPI_PLAYTEST
-    if (vaapi_recorder::playtest::ownsRecordButtonStart()) {
+#ifdef CHROMARECORDER_PLAYTEST
+    if (chroma_recorder::playtest::ownsRecordButtonStart()) {
         geode::log::debug("Playtest REC activation will use the harness settings snapshot");
         return;
     }
@@ -240,7 +240,7 @@ void consumePendingRecord() {
 
 } // namespace
 
-namespace vaapi_recorder {
+namespace chroma_recorder {
 
 RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides const& overrides) {
     RecorderSettings settings;
@@ -325,7 +325,7 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
     // extracted to Mod::getResourcesDir(). There is no custom-path setting
     // or alternate copy to fall back to, so any stale seed for it in
     // install-defaults.json is simply ignored.
-    auto helperResource = Mod::get()->getResourcesDir() / "vaapi-recorder-helper";
+    auto helperResource = Mod::get()->getResourcesDir() / "chromarecorder-helper";
     if (auto converted = toSandboxPath(helperResource.string()); converted.isOk()) {
         settings.helperPath = converted.unwrap();
     } else {
@@ -415,7 +415,7 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
             recordPathError("Temporary directory", "cannot derive it from the output path");
         } else {
             auto parent = slash == 0 ? std::string() : settings.output.substr(0, slash);
-            settings.tempDir = parent + "/.vaapi-recorder-tmp";
+            settings.tempDir = parent + "/.chromarecorder-tmp";
         }
     }
     return settings;
@@ -452,12 +452,12 @@ void stopRecordingForPlaytest(bool discard) {
     stopRecording(discard);
 }
 
-} // namespace vaapi_recorder
+} // namespace chroma_recorder
 
 class $modify(RecordLevelInfoLayer, LevelInfoLayer) {
     bool init(GJGameLevel* level, bool challenge) {
         if (!LevelInfoLayer::init(level, challenge)) return false;
-        if (getChildByID("vaapi-record-menu"_spr)) return true;
+        if (getChildByID("chroma-record-menu"_spr)) return true;
 
         auto* sprite = ButtonSprite::create("REC", 0.5f);
         if (!sprite) return true;
@@ -465,20 +465,20 @@ class $modify(RecordLevelInfoLayer, LevelInfoLayer) {
             this->activateRecord(sender);
         });
         if (!item) return true;
-        item->setID("vaapi-record-button"_spr);
+        item->setID("chroma-record-button"_spr);
 
         // Place the utility control below the back button with enough vertical
         // clearance for its hitbox on the compact game viewport.
         auto* menu = cocos2d::CCMenu::create();
-        menu->setID("vaapi-record-menu"_spr);
+        menu->setID("chroma-record-menu"_spr);
         menu->addChild(item);
         auto winSize = cocos2d::CCDirector::sharedDirector()->getWinSize();
         menu->setPosition({26.f, winSize.height - 100.f});
         addChild(menu, 100);
 
-#ifdef VAAPI_PLAYTEST
+#ifdef CHROMARECORDER_PLAYTEST
         auto const size = item->getContentSize();
-        vaapi_recorder::playtest::onRecordButtonProbe(
+        chroma_recorder::playtest::onRecordButtonProbe(
             menu->getPositionX() + item->getPositionX(),
             menu->getPositionY() + item->getPositionY(),
             size.width, size.height, winSize.width, winSize.height);
@@ -487,7 +487,7 @@ class $modify(RecordLevelInfoLayer, LevelInfoLayer) {
             auto* otherMenu = geode::cast::typeinfo_cast<cocos2d::CCMenu*>(
                 layerChildren->objectAtIndex(i));
             if (!otherMenu || otherMenu == menu || !otherMenu->isVisible()) continue;
-            if (otherMenu->getID() == "vaapi-record-menu"_spr) continue;
+            if (otherMenu->getID() == "chroma-record-menu"_spr) continue;
 
             auto* menuItems = otherMenu->getChildren();
             for (unsigned int j = 0; menuItems && j < menuItems->count(); ++j) {
@@ -515,18 +515,18 @@ class $modify(RecordLevelInfoLayer, LevelInfoLayer) {
                     minY = std::min(minY, point.y);
                     maxY = std::max(maxY, point.y);
                 }
-                vaapi_recorder::playtest::onLevelInfoControlProbe(
+                chroma_recorder::playtest::onLevelInfoControlProbe(
                     control->getTag(), minX, minY, maxX, maxY);
             }
         }
-        if (vaapi_recorder::playtest::consumeAutoRecordButtonRequest()) {
+        if (chroma_recorder::playtest::consumeAutoRecordButtonRequest()) {
             geode::queueInMainThread([this] {
-                this->activateRecord(this->getChildByIDRecursive("vaapi-record-button"_spr));
+                this->activateRecord(this->getChildByIDRecursive("chroma-record-button"_spr));
             });
         }
 #endif
 
-        geode::log::debug("Added VAAPI Record button at ({}, {})",
+        geode::log::debug("Added ChromaRecorder record button at ({}, {})",
                           menu->getPositionX(), menu->getPositionY());
         return true;
     }
@@ -553,8 +553,8 @@ $on_mod(Loaded) {
     s_recorderListeners.push_back(
         RecordingStartedEvent().listen([] {
             notify("Recording started", geode::NotificationIcon::Success);
-#ifdef VAAPI_PLAYTEST
-            vaapi_recorder::playtest::onRecordingStarted();
+#ifdef CHROMARECORDER_PLAYTEST
+            chroma_recorder::playtest::onRecordingStarted();
 #endif
             return geode::ListenerResult::Propagate;
         })
@@ -568,8 +568,8 @@ $on_mod(Loaded) {
             } else {
                 notify("Recording failed: " + message, geode::NotificationIcon::Error);
             }
-#ifdef VAAPI_PLAYTEST
-            vaapi_recorder::playtest::onRecordingComplete(ok, message, path);
+#ifdef CHROMARECORDER_PLAYTEST
+            chroma_recorder::playtest::onRecordingComplete(ok, message, path);
 #endif
             return geode::ListenerResult::Propagate;
         })
@@ -578,8 +578,8 @@ $on_mod(Loaded) {
     s_recorderListeners.push_back(
         RecordingFailedEvent().listen([](std::string error) {
             notify("Recorder error: " + error, geode::NotificationIcon::Error);
-#ifdef VAAPI_PLAYTEST
-            vaapi_recorder::playtest::onRecorderError(error);
+#ifdef CHROMARECORDER_PLAYTEST
+            chroma_recorder::playtest::onRecorderError(error);
 #endif
             return geode::ListenerResult::Propagate;
         })
@@ -595,14 +595,14 @@ $on_mod(Loaded) {
         })
     );
 
-#ifdef VAAPI_PLAYTEST
-    vaapi_recorder::playtest::onModLoaded();
+#ifdef CHROMARECORDER_PLAYTEST
+    chroma_recorder::playtest::onModLoaded();
 #endif
 }
 
 $on_game(Loaded) {
-#ifdef VAAPI_PLAYTEST
-    vaapi_recorder::playtest::onGameLoaded();
+#ifdef CHROMARECORDER_PLAYTEST
+    chroma_recorder::playtest::onGameLoaded();
 #endif
     listenForKeybindSettingPresses("record-keybind",
         [](Keybind const&, bool down, bool repeat, double) {
@@ -741,8 +741,8 @@ class $modify(GameLayerHook, GJBaseGameLayer) {
         // Fallback in case the scene-transition hook runs before PlayLayer::get()
         // is populated. Guarded by the pending flag, so it starts only once.
         consumePendingRecord();
-#ifdef VAAPI_PLAYTEST
-        vaapi_recorder::playtest::onGameUpdate(dt);
+#ifdef CHROMARECORDER_PLAYTEST
+        chroma_recorder::playtest::onGameUpdate(dt);
 #endif
         if (!Recorder::get().isRecording() || m_gameState.m_currentProgress <= 0) {
             AudioCapture::get().setLockstepActive(false);
@@ -792,8 +792,8 @@ class $modify(GameLayerHook, GJBaseGameLayer) {
             // scene for this frame, so capture is requested here rather than
             // rendered before the vanilla update.
             Recorder::get().requestCapture();
-#ifdef VAAPI_PLAYTEST
-            vaapi_recorder::playtest::onCapturedFrame();
+#ifdef CHROMARECORDER_PLAYTEST
+            chroma_recorder::playtest::onCapturedFrame();
 #endif
         }
 
@@ -926,8 +926,8 @@ class $modify(PlayLayerHook, PlayLayer) {
     void onEnterTransitionDidFinish() {
         PlayLayer::onEnterTransitionDidFinish();
         consumePendingRecord();
-#ifdef VAAPI_PLAYTEST
-        vaapi_recorder::playtest::onPlayLayerEntered();
+#ifdef CHROMARECORDER_PLAYTEST
+        chroma_recorder::playtest::onPlayLayerEntered();
 #endif
     }
 
@@ -936,8 +936,8 @@ class $modify(PlayLayerHook, PlayLayer) {
         recorder.clearPendingRecording();
         // Leaving the level throws away the attempt: no MP4, no status file.
         ::stopRecording(true);
-#ifdef VAAPI_PLAYTEST
-        vaapi_recorder::playtest::onQuit();
+#ifdef CHROMARECORDER_PLAYTEST
+        chroma_recorder::playtest::onQuit();
 #endif
         PlayLayer::onQuit();
     }
@@ -945,8 +945,8 @@ class $modify(PlayLayerHook, PlayLayer) {
     void levelComplete() {
         PlayLayer::levelComplete();
         if (auto* fields = layerFields(this)) fields->m_levelDone = true;
-#ifdef VAAPI_PLAYTEST
-        vaapi_recorder::playtest::onLevelComplete();
+#ifdef CHROMARECORDER_PLAYTEST
+        chroma_recorder::playtest::onLevelComplete();
 #endif
     }
 
@@ -955,8 +955,8 @@ class $modify(PlayLayerHook, PlayLayer) {
         PlayLayer::loadFromCheckpoint(object);
         resetLayerCaptureTiming(this);
         bool const discarded = resetScope.finish();
-#ifdef VAAPI_PLAYTEST
-        vaapi_recorder::playtest::onRespawn(discarded);
+#ifdef CHROMARECORDER_PLAYTEST
+        chroma_recorder::playtest::onRespawn(discarded);
 #endif
         (void)discarded;
     }
@@ -966,8 +966,8 @@ class $modify(PlayLayerHook, PlayLayer) {
         PlayLayer::resetLevel();
         resetLayerCaptureTiming(this);
         bool const discarded = resetScope.finish();
-#ifdef VAAPI_PLAYTEST
-        vaapi_recorder::playtest::onRespawn(discarded);
+#ifdef CHROMARECORDER_PLAYTEST
+        chroma_recorder::playtest::onRespawn(discarded);
 #endif
         (void)discarded;
     }
@@ -977,8 +977,8 @@ class $modify(PlayLayerHook, PlayLayer) {
         PlayLayer::resetLevelFromStart();
         resetLayerCaptureTiming(this);
         bool const discarded = resetScope.finish();
-#ifdef VAAPI_PLAYTEST
-        vaapi_recorder::playtest::onRespawn(discarded);
+#ifdef CHROMARECORDER_PLAYTEST
+        chroma_recorder::playtest::onRespawn(discarded);
 #endif
         (void)discarded;
     }
@@ -988,8 +988,8 @@ class $modify(PlayLayerHook, PlayLayer) {
         PlayLayer::fullReset();
         resetLayerCaptureTiming(this);
         bool const discarded = resetScope.finish();
-#ifdef VAAPI_PLAYTEST
-        vaapi_recorder::playtest::onRespawn(discarded);
+#ifdef CHROMARECORDER_PLAYTEST
+        chroma_recorder::playtest::onRespawn(discarded);
 #endif
         (void)discarded;
     }
@@ -999,8 +999,8 @@ class $modify(PlayLayerHook, PlayLayer) {
         PlayLayer::resumeAndRestart(fromStart);
         resetLayerCaptureTiming(this);
         bool const discarded = resetScope.finish();
-#ifdef VAAPI_PLAYTEST
-        vaapi_recorder::playtest::onRespawn(discarded);
+#ifdef CHROMARECORDER_PLAYTEST
+        chroma_recorder::playtest::onRespawn(discarded);
 #endif
         (void)discarded;
     }
@@ -1022,9 +1022,9 @@ class $modify(PlayerDeathHook, PlayerObject) {
     }
 
     void playerDestroyed(bool noEffects) {
-#ifdef VAAPI_PLAYTEST
+#ifdef CHROMARECORDER_PLAYTEST
         if (Recorder::get().isRecording()) {
-            vaapi_recorder::playtest::onPlayerDeath();
+            chroma_recorder::playtest::onPlayerDeath();
         }
 #endif
         PlayerObject::playerDestroyed(noEffects);

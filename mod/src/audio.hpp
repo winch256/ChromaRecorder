@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-namespace vaapi_recorder {
+namespace chroma_recorder {
 
 /// Lock-free single-producer/single-consumer handoff from FMOD's audio thread
 /// to the dedicated audio IPC worker.
@@ -111,4 +111,4 @@ private:
     FMOD::DSP* m_dsp = nullptr;
 };
 
-} // namespace vaapi_recorder
+} // namespace chroma_recorder

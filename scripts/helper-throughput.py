@@ -66,8 +66,8 @@ def default_workdir() -> str:
     # artifacts under the bottle's drive_c, which both peers can see.
     drive_c = bottle_drive_c()
     if os.path.isdir(drive_c):
-        return os.path.join(drive_c, "vaapi-recorder-throughput")
-    return os.path.join(os.path.expanduser("~"), ".cache", "vaapi-recorder-throughput")
+        return os.path.join(drive_c, "chromarecorder-throughput")
+    return os.path.join(os.path.expanduser("~"), ".cache", "chromarecorder-throughput")
 
 
 def pick_ports() -> tuple[int, int]:
@@ -169,7 +169,7 @@ def main() -> int:
     parser.add_argument("--pattern", choices=["stripes", "noise", "zero"], default="stripes")
     parser.add_argument("--workdir", default=None,
                         help="where the temporary output/log files are kept "
-                             "(default: <bottle>/drive_c/vaapi-recorder-throughput)")
+                             "(default: <bottle>/drive_c/chromarecorder-throughput)")
     parser.add_argument("--token", type=int, default=123456789)
     parser.add_argument("--timeout", type=float, default=180.0,
                         help="helper connect/finalize timeout in seconds")
@@ -181,11 +181,11 @@ def main() -> int:
         args.workdir = default_workdir()
     os.makedirs(args.workdir, exist_ok=True)
     if args.helper is None:
-        built = os.path.join(repo_root(), "helper/bin/vaapi-recorder-helper")
+        built = os.path.join(repo_root(), "helper/bin/chromarecorder-helper")
         if args.flatpak:
             # The sandbox cannot reliably see helper/bin, so stage a fresh
             # copy in the workdir (a drive_c path by default) every run.
-            staged = os.path.join(args.workdir, "vaapi-recorder-helper")
+            staged = os.path.join(args.workdir, "chromarecorder-helper")
             if not os.path.isfile(built) or not os.access(built, os.X_OK):
                 raise SystemExit(f"helper is missing or not executable: {built} "
                                  "(run ./container/build-helper.sh first)")

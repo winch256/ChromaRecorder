@@ -9,7 +9,7 @@ First public release (protocol v13). Records Geometry Dash 2.2091 under Wine/Bot
 * **Single-render capture:** the active level renders once into an FBO; the same render feeds the preview and the GPU NV12 conversion / async PBO readback for video.
 * **AV1 VAAPI encoding:** CQP quality (`-global_quality`, 1-51), keyframe interval, encoder preset, pre-encode, and VBAQ packed into ffmpeg `-compression_level` (default Balance / on / on, equivalent to `27`).
 * **Audio capture:** optional FMOD master-mix capture through a pass-through DSP into lossless 32-bit stereo FLAC. Audio uses its own sample clock and IPC socket so video stalls never drop, pad, or resample sound. Normal and slow speedhacks (`<= 1x`) use FMOD pause-and-step lockstep to keep audio and simulation-time video aligned.
-* **Temporary buffers:** RAM (`/dev/shm`) by default, or opt-in **Storage** using a hidden `.vaapi-recorder-tmp` folder beside the output for recordings that exceed `/dev/shm`.
+* **Temporary buffers:** RAM (`/dev/shm`) by default, or opt-in **Storage** using a hidden `.chromarecorder-tmp` folder beside the output for recordings that exceed `/dev/shm`.
 * **Recording controls:** level-menu **REC** button, **Ctrl+Shift+R** restart-and-record/stop keybind, discard on death/respawn/manual restart, abort on leaving the level, `_2`/`_3` suffixing, and level-end auto-stop with optional **Wait for Music End**.
 * **Path handling:** Windows-style `Z:\...` and `C:\...` paths are converted automatically; spaces and shell metacharacters are supported. The native helper is bundled in the `.geode`.
 * **Platform check:** native Windows is explicitly rejected at recording start with a notice; this mod requires Wine/Bottles on Linux.

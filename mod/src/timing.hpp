@@ -14,7 +14,7 @@
 #include <cstdint>
 #include <mutex>
 
-namespace vaapi_recorder {
+namespace chroma_recorder {
 
 /// Fixed-size log-bucket histogram for per-session latency collection.
 ///
@@ -114,4 +114,4 @@ private:
     std::atomic<bool> m_enabled{false};
 };
 
-} // namespace vaapi_recorder
+} // namespace chroma_recorder

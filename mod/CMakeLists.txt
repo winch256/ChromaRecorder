@@ -4,9 +4,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 
 # Keep in sync with mod.json "version".
-project(VAAPIRecorder VERSION 1.0.0 LANGUAGES CXX)
+project(ChromaRecorder VERSION 1.0.0 LANGUAGES CXX)
 
-option(VAAPI_PLAYTEST "Build the deterministic in-game playtest harness" OFF)
+option(CHROMARECORDER_PLAYTEST "Build the deterministic in-game playtest harness" OFF)
 
 file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS src/*.cpp)
 # The harness is opt-in. Keep it out of normal release builds even though the
@@ -19,18 +19,18 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../shared
 )
 
-if (VAAPI_PLAYTEST)
-    target_compile_definitions(${PROJECT_NAME} PRIVATE VAAPI_PLAYTEST)
+if (CHROMARECORDER_PLAYTEST)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE CHROMARECORDER_PLAYTEST)
     target_sources(${PROJECT_NAME} PRIVATE src/playtest.cpp)
-    message(STATUS "VAAPI playtest harness: enabled")
+    message(STATUS "ChromaRecorder playtest harness: enabled")
 else()
-    message(STATUS "VAAPI playtest harness: disabled")
+    message(STATUS "ChromaRecorder playtest harness: disabled")
 endif()
 
 # All recorder IPC is coroutine-based over Arc TCP. Set the Arc feature before
 # the Geode SDK adds its bundled Arc target.
 set(ARC_FEATURE_NET ON CACHE BOOL "" FORCE)
-message(STATUS "VAAPI async IPC: enabled (ARC_FEATURE_NET)")
+message(STATUS "ChromaRecorder async IPC: enabled (ARC_FEATURE_NET)")
 
 if (WIN32)
     # Prevent windows.h from pulling in the legacy winsock.h before WinSock2.h.

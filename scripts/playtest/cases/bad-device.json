@@ -8,7 +8,7 @@
     "gop": 120,
     "queueDepth": 3,
     "forceTps": true,
-    "device": "/dev/dri/vaapi-playtest-missing",
+    "device": "/dev/dri/chromarecorder-playtest-missing",
     "endscreenSeconds": 1.0,
     "autoStopOnMusic": false
   },

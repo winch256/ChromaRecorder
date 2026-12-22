@@ -14,7 +14,7 @@
 #include <sstream>
 #include <string>
 
-namespace vaapi_recorder {
+namespace chroma_recorder {
 
 namespace {
 
@@ -81,12 +81,12 @@ LaunchOutcome launchWithHelper(
     // even when quoted. Keep the command line itself space-free and move every
     // user-controlled value into a generated shell script. Both Wine and the
     // helper share the sandbox's /tmp (Z:\tmp from the Windows side).
-    const std::string name = "vaapi-recorder-launch-" + std::to_string(info.token) + ".sh";
+    const std::string name = "chromarecorder-launch-" + std::to_string(info.token) + ".sh";
     const std::string windowsScript = "Z:\\tmp\\" + name;
     const std::string unixScript = "/tmp/" + name;
 
     const std::string statusName =
-        "vaapi-recorder-launch-" + std::to_string(info.token) + ".status";
+        "chromarecorder-launch-" + std::to_string(info.token) + ".status";
     const std::string windowsStatus = "Z:\\tmp\\" + statusName;
     const std::string unixStatus = "/tmp/" + statusName;
 
@@ -207,4 +207,4 @@ bool spawnHelper(LaunchInfo const& info, std::string& error) {
     return false;
 }
 
-} // namespace vaapi_recorder
+} // namespace chroma_recorder

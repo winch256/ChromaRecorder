@@ -8,10 +8,10 @@
 
 #include <string>
 
-#ifndef VAAPI_PLAYTEST
+#ifndef CHROMARECORDER_PLAYTEST
 // The harness is compiled out of normal installs. Keep the header harmless so
 // accidental includes cannot introduce a runtime path.
-namespace vaapi_recorder::playtest {
+namespace chroma_recorder::playtest {
 inline void onModLoaded() {}
 inline void onGameLoaded() {}
 inline void onPlayLayerEntered() {}
@@ -29,10 +29,10 @@ inline void onLevelInfoControlProbe(int, float, float, float, float) {}
 inline void onNotification(std::string const&, std::string const&) {}
 inline bool consumeAutoRecordButtonRequest() { return false; }
 inline bool ownsRecordButtonStart() { return false; }
-} // namespace vaapi_recorder::playtest
+} // namespace chroma_recorder::playtest
 #else
 
-namespace vaapi_recorder::playtest {
+namespace chroma_recorder::playtest {
 
 void onModLoaded();
 void onGameLoaded();
@@ -52,6 +52,6 @@ void onNotification(std::string const& text, std::string const& icon);
 bool consumeAutoRecordButtonRequest();
 bool ownsRecordButtonStart();
 
-} // namespace vaapi_recorder::playtest
+} // namespace chroma_recorder::playtest
 
 #endif

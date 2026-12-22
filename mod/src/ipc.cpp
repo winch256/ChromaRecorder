@@ -17,10 +17,10 @@
 #include <string>
 #include <utility>
 
-namespace vaapi_recorder {
+namespace chroma_recorder {
 namespace {
 
-using namespace vaapi_recorder::protocol;
+using namespace chroma_recorder::protocol;
 
 /// qsox does not call WSAStartup on its own. Keep the one-time startup outside
 /// the coroutine so it behaves like the old ensureWinsock() helper.
@@ -476,4 +476,4 @@ arc::Future<arc::Result<>> AsyncAudioIpc::abort(uint32_t generation) {
     co_return arc::Ok();
 }
 
-} // namespace vaapi_recorder
+} // namespace chroma_recorder

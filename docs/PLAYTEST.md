@@ -30,7 +30,7 @@ developer / CI
        ├─ sources container/env.sh
        ├─ scripts/playtest/run.py --case <name> | --matrix
        │    ├─ optionally builds/installs
-       │    ├─ writes C:/vaapi-recorder-playtest/job.json
+       │    ├─ writes C:/chromarecorder-playtest/job.json
        │    ├─ launches GD through the configured Bottles bottle
        │    ├─ waits for report.json / timeout
        │    ├─ kills GD and cleans up
@@ -38,7 +38,7 @@ developer / CI
        └─ result.json + human-readable summary
 
 Geometry Dash (Wine)
-  └─ wing.vaapi-recorder + test-only harness
+  └─ wing.chromarecorder + test-only harness
        ├─ reads job.json after load
        ├─ loads the requested embedded/local/built-in level
        ├─ starts recording with job-provided settings
@@ -64,9 +64,9 @@ Files:
 
 Build/runtime gating:
 
-* Compile behind the CMake option `VAAPI_PLAYTEST` (default `OFF` for release
+* Compile behind the CMake option `CHROMARECORDER_PLAYTEST` (default `OFF` for release
   builds).
-* Require an explicit job file under `C:/vaapi-recorder-playtest/job.json`.
+* Require an explicit job file under `C:/chromarecorder-playtest/job.json`.
 * Never auto-start when the job file is absent.
 * Run in a dedicated test bottle so automatic completions do not alter the
   user's save, stats, or uploaded-level state.
@@ -154,13 +154,13 @@ bounds of other visible level-info controls so the verifier can check overlap.
 Host path:
 
 ```text
-$BOTTLE_PREFIX/drive_c/vaapi-recorder-playtest/job.json
+$BOTTLE_PREFIX/drive_c/chromarecorder-playtest/job.json
 ```
 
 Wine path:
 
 ```text
-C:/vaapi-recorder-playtest/job.json
+C:/chromarecorder-playtest/job.json
 ```
 
 Example:
@@ -224,7 +224,7 @@ Cases also carry a host-side `_verify` block, described under
 The harness writes `report.json` to:
 
 ```text
-C:/vaapi-recorder-playtest/report.json
+C:/chromarecorder-playtest/report.json
 ```
 
 It contains at least:
@@ -236,7 +236,7 @@ It contains at least:
   "startedAt": "2026-12-06T12:00:00Z",
   "finishedAt": "2026-12-06T12:00:12Z",
   "level": {
-    "name": "VAAPI Auto",
+    "name": "Chroma Auto",
     "levelId": 7770001,
     "source": "embedded"
   },
@@ -255,9 +255,9 @@ It contains at least:
   },
   "outcome": "completed",
   "reason": "onLevelComplete",
-  "outputPath": "$BOTTLE_PREFIX/drive_c/vaapi-recorder-renders/VAAPI_Auto_7770001.mp4",
+  "outputPath": "$BOTTLE_PREFIX/drive_c/chromarecorder-renders/Chroma_Auto_7770001.mp4",
   "outputs": [],
-  "helperLog": "$BOTTLE_PREFIX/drive_c/vaapi-recorder-renders/VAAPI_Auto_7770001.mp4.helper.log",
+  "helperLog": "$BOTTLE_PREFIX/drive_c/chromarecorder-renders/Chroma_Auto_7770001.mp4.helper.log",
   "discards": 0,
   "completedLevel": true,
   "error": "",
@@ -370,7 +370,7 @@ runs also write `playtest-matrix-<stamp>.json` under `$OUTPUT_DIR`.
 The runner:
 
 1. Optionally runs `./container/build-all.sh` and `./scripts/install.sh` with
-   `VAAPI_PLAYTEST=ON`.
+   `CHROMARECORDER_PLAYTEST=ON`.
 2. Creates a unique result directory.
 3. Writes the job file into the bottle.
 4. Launches the configured bottle:
@@ -389,7 +389,7 @@ It refuses to start if Geometry Dash is already running, kills only processes it
 started, and removes only `/dev/shm` files created by the run. It does not delete
 unrelated recordings.
 
-`VAAPI_PLAYTEST` defaults to `OFF`. A normal build excludes `src/playtest.cpp`;
+`CHROMARECORDER_PLAYTEST` defaults to `OFF`. A normal build excludes `src/playtest.cpp`;
 the binary does not contain the harness markers. Use `--build --install` before a
 playtest run, then rebuild normally to return the bottle to a release install.
 
@@ -473,7 +473,7 @@ Common checks for every case:
 * Audio is not silent when the level has sound.
 * `.status.json` has `"ok": true` and expected frame count, or is absent for
   abort cases.
-* No `/dev/shm/vaapi-recorder-*` leftovers.
+* No `/dev/shm/chromarecorder-*` leftovers.
 * No orphan helper process.
 * Original output file is unchanged when testing the `_2.mp4` suffix.
 
@@ -553,7 +553,7 @@ a tolerance for AV1 encode variation.
 * **Paths with spaces:** playtest and output paths may contain spaces; the mod
   shell-quotes them in the generated `/tmp` launch script, so the space-free
   `start /unix` command line is unaffected.
-* **Release builds:** `VAAPI_PLAYTEST` stays `OFF` for normal installs. After
+* **Release builds:** `CHROMARECORDER_PLAYTEST` stays `OFF` for normal installs. After
   playtest runs, rebuild and reinstall without the flag.
 * **Noisy performance:** the auto levels are functional smoke tests. Use real
   levels and repeated runs for performance comparisons.

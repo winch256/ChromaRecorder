@@ -1,4 +1,4 @@
-# VAAPI Recorder
+# ChromaRecorder
 
 Records Geometry Dash 2.2091 running under Wine inside a Linux Bottles prefix. A small native Linux helper is launched through Wine and encodes **AV1** with VAAPI on AMD hardware; the final FMOD mix can also be captured as lossless stereo FLAC through a pass-through DSP.
 
@@ -8,7 +8,7 @@ This is a standalone mod. It does not depend on EclipseMenu or `eclipse.ffmpeg-a
 
 Use the small **REC** button at the top-left of a level's info screen to launch the level and start recording. In a level, **Ctrl+Shift+R** resets to the start and begins recording; pressing it again stops and finalizes the video. When you die and respawn, or manually restart the level, footage and audio from the previous attempt are discarded and recording continues with the new attempt. Exiting the level discards the recording instead of saving a partial file.
 
-A buffered frame queue keeps capture from stalling gameplay; when it fills, duplicate frames preserve video timing. Video and audio are buffered in RAM (`/dev/shm`) by default, or in a hidden `.vaapi-recorder-tmp` folder beside the output in Storage mode, and are published to the output folder only when the MP4 is finalized. Failed or discarded attempts leave no partial output. A notice shows the final saved filename, including any `_2` suffix. Helper or ffmpeg failures are reported as error notifications.
+A buffered frame queue keeps capture from stalling gameplay; when it fills, duplicate frames preserve video timing. Video and audio are buffered in RAM (`/dev/shm`) by default, or in a hidden `.chromarecorder-tmp` folder beside the output in Storage mode, and are published to the output folder only when the MP4 is finalized. Failed or discarded attempts leave no partial output. A notice shows the final saved filename, including any `_2` suffix. Helper or ffmpeg failures are reported as error notifications.
 
 ## Settings highlights
 
@@ -20,7 +20,7 @@ A buffered frame queue keeps capture from stalling gameplay; when it fills, dupl
 * **CQP Quality (-global_quality)**: constant quality from 1-51; lower means higher quality.
 * **Encoder Preset / Pre-Encode / VBAQ**: packed into ffmpeg `-compression_level`; defaults to Balance with Pre-Encode and VBAQ on (the AMD-recommended value).
 * **Keyframe Interval (seconds)**: converted to ffmpeg `-g` using Output FPS.
-* **Temporary Buffer Location**: **RAM** uses `/dev/shm`; **Storage** uses `<output directory>/.vaapi-recorder-tmp` so long recordings are limited by disk space rather than `/dev/shm`.
+* **Temporary Buffer Location**: **RAM** uses `/dev/shm`; **Storage** uses `<output directory>/.chromarecorder-tmp` so long recordings are limited by disk space rather than `/dev/shm`.
 * **Advanced**: frame queue depth (default 8) and opt-in timing logs. Async depth, B-frame depth, and tile layout are not passed to ffmpeg, so ffmpeg uses its defaults.
 
 ## Requirements

@@ -10,14 +10,14 @@ if [ ! -f "$HELPER_BUILD" ]; then
 fi
 # The .geode bundles the helper so a fresh install needs no manual path setup.
 mkdir -p "$RECORDER_ROOT/mod/resources"
-install -m 0755 "$HELPER_BUILD" "$RECORDER_ROOT/mod/resources/vaapi-recorder-helper"
+install -m 0755 "$HELPER_BUILD" "$RECORDER_ROOT/mod/resources/chromarecorder-helper"
 
 # Always set the harness option explicitly: reusing a build directory that was
 # once configured for the harness must not leak playtest code into a release.
-if [ "${VAAPI_PLAYTEST:-0}" = "1" ]; then
-    PLAYTEST_ARG="-DVAAPI_PLAYTEST=ON"
+if [ "${CHROMARECORDER_PLAYTEST:-0}" = "1" ]; then
+    PLAYTEST_ARG="-DCHROMARECORDER_PLAYTEST=ON"
 else
-    PLAYTEST_ARG="-DVAAPI_PLAYTEST=OFF"
+    PLAYTEST_ARG="-DCHROMARECORDER_PLAYTEST=OFF"
 fi
 BUILD_ARGS="-- $PLAYTEST_ARG"
 podman run --rm \

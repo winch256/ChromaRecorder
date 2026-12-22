@@ -1,4 +1,4 @@
-# VAAPI Recorder — Design Notes
+# ChromaRecorder — Design Notes
 
 Concise design notes: goals, key decisions, status, and risks. For the wire protocol, see `PROTOCOL.md`; for runtime internals, see `ARCHITECTURE.md`; for verification, see `TESTING.md`.
 
@@ -19,7 +19,7 @@ Record Geometry Dash 2.2091 inside a Bottles/Wine prefix with a standalone Geode
 | Codec | AV1 VAAPI only, CQP | Keeps settings small; this stack has usable `av1_vaapi` CQP |
 | Resolution | Always game framebuffer, even-dimension rounded | Faithful capture; manual resize caused crop/UI complexity |
 | Audio | Pass-through FMOD master DSP, dedicated PCM socket, sample-index clock | Audio cannot be dropped/padded/resampled; video may duplicate |
-| Files | Buffer in `/dev/shm` by default, or an opt-in Storage temp folder (automatically `<output-dir>/.vaapi-recorder-tmp`); never overwrite, no artifacts on abort | Avoid partial outputs and storage churn while allowing recordings that exceed the RAM/tmpfs buffer limit |
+| Files | Buffer in `/dev/shm` by default, or an opt-in Storage temp folder (automatically `<output-dir>/.chromarecorder-tmp`); never overwrite, no artifacts on abort | Avoid partial outputs and storage churn while allowing recordings that exceed the RAM/tmpfs buffer limit |
 | Auto-stop | **Wait for Music End** on by default; off = fixed delay only | Captures post-complete tail while keeping a manual escape hatch |
 | Capture | Visit-owned single render into the FBO; the same frame is presented and converted to NV12 for readback | Avoids a second scene render; present, conversion, and readback setup are all required |
 | State ownership | Per-level timing in `GJBaseGameLayer` Fields; pending/death/capture flags and force-TPS accumulator in `Recorder` | State resets with the level/session instead of leaking through file-scope globals |

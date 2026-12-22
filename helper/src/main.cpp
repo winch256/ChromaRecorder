@@ -4,7 +4,7 @@
 // https://www.eclipse.org/legal/epl-2.0/
 // SPDX-License-Identifier: EPL-2.0
 
-// Native VAAPI encoder helper for the Wine Geometry Dash recorder prototype.
+// Native VAAPI encoder helper for ChromaRecorder.
 // Receives framed NV12 frames over loopback TCP and pipes them into ffmpeg.
 // AV1 VAAPI is the only encoder exposed; quality is CQP via -global_quality.
 
@@ -36,7 +36,7 @@
 
 namespace {
 
-using namespace vaapi_recorder::protocol;
+using namespace chroma_recorder::protocol;
 
 // Async-signal-safe cancellation flag. readExact() checks it between syscalls,
 // and the signal handlers are installed without SA_RESTART so a blocked read or
@@ -105,15 +105,15 @@ void openSessionLog(const std::string& path) {
     std::lock_guard<std::mutex> lock(g_logMutex);
     g_logSink.open(path, std::ios::binary | std::ios::trunc);
     if (!g_logSink) {
-        std::fprintf(stderr, "[vaapi-helper][warn] cannot open session log %s\n", path.c_str());
+        std::fprintf(stderr, "[chromarecorder-helper][warn] cannot open session log %s\n", path.c_str());
     }
 }
 
 void logLine(const char* level, const std::string& message) {
-    std::fprintf(stderr, "[vaapi-helper][%s] %s\n", level, message.c_str());
+    std::fprintf(stderr, "[chromarecorder-helper][%s] %s\n", level, message.c_str());
     std::lock_guard<std::mutex> lock(g_logMutex);
     if (g_logSink) {
-        g_logSink << "[vaapi-helper][" << level << "] " << message << '\n';
+        g_logSink << "[chromarecorder-helper][" << level << "] " << message << '\n';
         g_logSink.flush();
     }
 }
@@ -238,7 +238,7 @@ bool parseArgs(int argc, char** argv, Options& out) {
             out.testFailRestart = true;
         } else if (key == "--help") {
             std::fprintf(stderr,
-                "usage: vaapi-recorder-helper --port N --audio-port N --token N "
+                "usage: chromarecorder-helper --port N --audio-port N --token N "
                 "--width N --height N --fps N --global-quality N --gop N --output PATH "
                 "[--preset N] [--pre-encode 0|1] [--vbaq 0|1] "
                 "[--temp-dir DIR] [--codec N] [--ffmpeg PATH] [--device PATH] "
@@ -431,7 +431,7 @@ std::string uniquePath(const std::string& requested) {
     return requested;
 }
 
-constexpr const char* kTempPrefix = "vaapi-recorder-";
+constexpr const char* kTempPrefix = "chromarecorder-";
 
 struct TempAttempt {
     std::string video;

@@ -15,7 +15,7 @@
 # final-count-mismatch, and reset-path fault injection.
 #
 # Requirements: an AMD VAAPI device, ffmpeg + av1_vaapi, /dev/shm, and
-# helper/bin/vaapi-recorder-helper (run ./container/build-helper.sh first).
+# helper/bin/chromarecorder-helper (run ./container/build-helper.sh first).
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -32,7 +32,7 @@ USE_FLATPAK="${USE_FLATPAK:-0}"
 if [ -n "${HELPER_TEST_BIN:-}" ]; then
     HELPER_PATH="$HELPER_TEST_BIN"
 elif [ "$USE_FLATPAK" = "1" ]; then
-    HELPER_PATH="$BOTTLE_PREFIX/drive_c/vaapi-recorder-helper-tests/vaapi-recorder-helper"
+    HELPER_PATH="$BOTTLE_PREFIX/drive_c/chromarecorder-helper-tests/chromarecorder-helper"
     if [ ! -x "$HELPER_BUILD" ]; then
         echo "Missing helper: $HELPER_BUILD" >&2
         echo "Run ./container/build-helper.sh first." >&2
@@ -273,24 +273,24 @@ fi
 STORAGE_TMP="$OUTDIR/tmp-storage-$STAMP"
 mkdir -p "$STORAGE_TMP"
 # Stale crash debris older than 24h is swept; a fresh file is left alone.
-touch -d '2 days ago' "$STORAGE_TMP/vaapi-recorder-stale-old"
-: > "$STORAGE_TMP/vaapi-recorder-fresh-keep"
+touch -d '2 days ago' "$STORAGE_TMP/chromarecorder-stale-old"
+: > "$STORAGE_TMP/chromarecorder-fresh-keep"
 
 STORAGE_AUDIO_OUT="$OUTDIR/storage-audio-$STAMP.mp4"
 launch_helper "$STORAGE_AUDIO_OUT" 640 360 20 120 --temp-dir "$STORAGE_TMP"
 run_client "$STORAGE_AUDIO_OUT" 640 360 120 20 120 >/dev/null
 check_success "storage-audio" "$STORAGE_AUDIO_OUT" 120
-STORAGE_LEFTOVERS="$(find "$STORAGE_TMP" -maxdepth 1 -name 'vaapi-recorder-*' ! -name 'vaapi-recorder-fresh-keep' -print)"
+STORAGE_LEFTOVERS="$(find "$STORAGE_TMP" -maxdepth 1 -name 'chromarecorder-*' ! -name 'chromarecorder-fresh-keep' -print)"
 if [ -z "$STORAGE_LEFTOVERS" ] \
-    && [ ! -e "$STORAGE_TMP/vaapi-recorder-stale-old" ] \
-    && [ -e "$STORAGE_TMP/vaapi-recorder-fresh-keep" ] \
+    && [ ! -e "$STORAGE_TMP/chromarecorder-stale-old" ] \
+    && [ -e "$STORAGE_TMP/chromarecorder-fresh-keep" ] \
     && [ -f "$STORAGE_AUDIO_OUT" ] \
     && grep -q 'muxed PCM into temporary file' "$HELPER_LOG"; then
     pass "storage-cleanup-and-stale-sweep"
 else
     fail "storage-cleanup-and-stale-sweep" "leftovers: $STORAGE_LEFTOVERS"
 fi
-rm -f "$STORAGE_TMP/vaapi-recorder-fresh-keep"
+rm -f "$STORAGE_TMP/chromarecorder-fresh-keep"
 
 STORAGE_VIDEO_OUT="$OUTDIR/storage-video-$STAMP.mp4"
 launch_helper "$STORAGE_VIDEO_OUT" 640 360 20 120 --temp-dir "$STORAGE_TMP"
@@ -301,7 +301,7 @@ STORAGE_ABORT_OUT="$OUTDIR/storage-abort-$STAMP.mp4"
 launch_helper "$STORAGE_ABORT_OUT" 640 360 20 120 --temp-dir "$STORAGE_TMP"
 run_client "$STORAGE_ABORT_OUT" 640 360 120 20 120 --abort >/dev/null
 check_abort "storage-abort" "$STORAGE_ABORT_OUT"
-STORAGE_ABORT_LEFTOVERS="$(find "$STORAGE_TMP" -maxdepth 1 -name 'vaapi-recorder-*' -print)"
+STORAGE_ABORT_LEFTOVERS="$(find "$STORAGE_TMP" -maxdepth 1 -name 'chromarecorder-*' -print)"
 if [ -z "$STORAGE_ABORT_LEFTOVERS" ]; then
     pass "storage-abort-cleanup"
 else
@@ -336,7 +336,7 @@ else
 fi
 
 # --- No RAM leftovers ------------------------------------------------------
-LEFTOVERS="$(ls /dev/shm/vaapi-recorder-* 2>/dev/null || true)"
+LEFTOVERS="$(ls /dev/shm/chromarecorder-* 2>/dev/null || true)"
 if [ -n "$LEFTOVERS" ]; then
     fail "no-shm-leftovers" "$LEFTOVERS"
 else

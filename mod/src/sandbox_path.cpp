@@ -22,7 +22,7 @@
 #include <cstdlib>
 #include <string>
 
-namespace vaapi_recorder {
+namespace chroma_recorder {
 
 namespace {
 
@@ -350,4 +350,4 @@ geode::Result<std::string> requireSandboxDirectory(
     return geode::Ok(unixPath);
 }
 
-} // namespace vaapi_recorder
+} // namespace chroma_recorder

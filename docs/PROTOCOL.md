@@ -1,4 +1,4 @@
-# VAAPI Recorder — Wire Protocol
+# ChromaRecorder — Wire Protocol
 
 Canonical narrative spec for the mod ↔ helper protocol. The executable source of
 truth is `shared/protocol.hpp`; update both together. `scripts/helper-selftest.py`
@@ -183,12 +183,12 @@ The path in `FinalStatus` is authoritative: the helper may have picked a differe
 ## Connection and session flow (v13)
 
 1. Helper validates argv, creates the output and temporary directories, sweeps
-   stale `vaapi-recorder-*` temp files older than 24 hours, plans the first output
+   stale `chromarecorder-*` temp files older than 24 hours, plans the first output
    path, binds the video listener on `127.0.0.1:ipc-port`, and waits up to 20 s
    for a client.
 2. Mod connects the video socket, sends `Handshake`, and reads `Ack`.
 3. Helper creates the video/PCM buffers in the selected temporary directory
-   (`/dev/shm` by default, or `<output-dir>/.vaapi-recorder-tmp` from `--temp-dir`) and sends the
+   (`/dev/shm` by default, or `<output-dir>/.chromarecorder-tmp` from `--temp-dir`) and sends the
    accepted `Ack`.
 4. Helper opens the PCM listener only after the video handshake. It waits up to 20 s
    for the audio client while also watching the video socket for an early abort

@@ -9,4 +9,4 @@ ENV RECORDER_ROOT=/workspace
 # configure; that branch currently breaks Win64 codegen. Pin to the commit
 # shipped in the image, which is known to work for GD 2.2091.
 RUN rm -f /bindings/.pull-latest-promise
-LABEL org.opencontainers.image.description="Build environment for the VAAPI Wine recorder mod and its native helper"
+LABEL org.opencontainers.image.description="Build environment for the ChromaRecorder mod and its native helper"

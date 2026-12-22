@@ -25,17 +25,17 @@
 
 namespace {
 
-void postStateChange(vaapi_recorder::RecorderState oldState,
-                     vaapi_recorder::RecorderState newState) {
+void postStateChange(chroma_recorder::RecorderState oldState,
+                     chroma_recorder::RecorderState newState) {
     if (oldState == newState) return;
     geode::queueInMainThread([oldState, newState] {
-        vaapi_recorder::RecordingStateChangedEvent().send(oldState, newState);
+        chroma_recorder::RecordingStateChangedEvent().send(oldState, newState);
     });
 }
 
 } // namespace
 
-namespace vaapi_recorder {
+namespace chroma_recorder {
 
 namespace {
 
@@ -1589,7 +1589,7 @@ arc::Future<> Recorder::runAudioWorkerAsync(std::shared_ptr<Session> session) {
 }
 
 arc::Future<> Recorder::runVideoWorkerAsync(std::shared_ptr<Session> session) {
-    geode::utils::thread::setName("VAAPI Recorder IPC");
+    geode::utils::thread::setName("ChromaRecorder IPC");
 
     auto abortSession = [this, session](std::string const& message, uint32_t sent) -> arc::Future<> {
         // A socket failure caused by an intentional cancel is not an error;
@@ -1832,7 +1832,7 @@ arc::Future<> Recorder::runLifecycleAsync(std::shared_ptr<Session> session) {
     if (session->settings.audioEnabled) {
         auto audioSession = session;
         session->audioTask.spawn(
-            "VAAPI Recorder audio",
+            "ChromaRecorder audio",
             [this, audioSession]() { return runAudioWorkerAsync(audioSession); },
             []() {}
         );
@@ -1860,7 +1860,7 @@ arc::Future<> Recorder::runLifecycleAsync(std::shared_ptr<Session> session) {
 
 bool Recorder::start(RecorderSettings settings, std::string& error) {
     if (!isWineRuntime()) {
-        error = "VAAPI Recorder requires Wine/Bottles on Linux (native Windows is not supported).";
+        error = "ChromaRecorder requires Wine/Bottles on Linux (native Windows is not supported).";
         return false;
     }
     if (!prepareRecorderPaths(settings, error)) {
@@ -1982,7 +1982,7 @@ bool Recorder::start(RecorderSettings settings, std::string& error) {
     // Run the lifecycle as an Arc task owned by the recorder. stop()/cancel()
     // signal it through the session flags; only Recorder destruction aborts it.
     m_lifecycleTask.spawn(
-        "VAAPI Recorder lifecycle",
+        "ChromaRecorder lifecycle",
         [this, session]() { return runLifecycleAsync(session); },
         []() {}
     );
@@ -2355,4 +2355,4 @@ void Recorder::presentFrame() {
     m_renderTexture->present();
 }
 
-} // namespace vaapi_recorder
+} // namespace chroma_recorder

@@ -1,7 +1,7 @@
 # Build artifacts
 mod/build-win/
 mod/build-async-ipc-test/
-mod/resources/vaapi-recorder-helper
+mod/resources/chromarecorder-helper
 helper/bin/
 *.geode
 *.dll

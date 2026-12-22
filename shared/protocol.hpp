@@ -9,7 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace vaapi_recorder::protocol {
+namespace chroma_recorder::protocol {
 
 constexpr uint32_t kMagic = 0x57415231;        // "WAR1"
 constexpr uint32_t kVersion = 13;              // v13: add encoder preset/pre-encode/VBAQ (see docs/PROTOCOL.md)
@@ -131,4 +131,4 @@ inline std::size_t frameBytes(const Handshake& handshake) {
     return frameBytes(handshake.width, handshake.height);
 }
 
-} // namespace vaapi_recorder::protocol
+} // namespace chroma_recorder::protocol

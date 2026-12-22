@@ -12,7 +12,7 @@
 #include <string>
 #include <string_view>
 
-namespace vaapi_recorder {
+namespace chroma_recorder {
 
 /// Convert a path as seen by the Windows mod (or an already-Unix path) into an
 /// absolute path inside the Bottles/Wine sandbox.
@@ -49,4 +49,4 @@ geode::Result<std::string> requireSandboxDirectory(
     std::string const& unixPath, std::string_view label
 );
 
-} // namespace vaapi_recorder
+} // namespace chroma_recorder

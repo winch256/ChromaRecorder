@@ -34,8 +34,8 @@
 #include <utility>
 #include <vector>
 
-namespace proto = vaapi_recorder::protocol;
-using namespace vaapi_recorder;
+namespace proto = chroma_recorder::protocol;
+using namespace chroma_recorder;
 
 namespace {
 

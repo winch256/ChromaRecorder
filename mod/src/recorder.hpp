@@ -28,7 +28,7 @@
 #include "ipc.hpp"
 #include "wine_spawn.hpp"
 
-namespace vaapi_recorder {
+namespace chroma_recorder {
 
 enum class RecorderState {
     Idle,
@@ -254,4 +254,4 @@ private:
     double m_forceTpsAccumulator = 0.0;
 };
 
-} // namespace vaapi_recorder
+} // namespace chroma_recorder

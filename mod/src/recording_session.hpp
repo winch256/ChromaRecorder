@@ -14,7 +14,7 @@
 
 class GJGameLevel;
 
-namespace vaapi_recorder {
+namespace chroma_recorder {
 
 /// Optional per-session overrides. Any unset field falls back to the user's
 /// saved mod setting so the normal keybind/REC paths behave exactly as before.
@@ -62,4 +62,4 @@ void resetCaptureState();
 /// Stop or abort the active recording. Mirrors the in-game keybind behaviour.
 void stopRecordingForPlaytest(bool discard);
 
-} // namespace vaapi_recorder
+} // namespace chroma_recorder

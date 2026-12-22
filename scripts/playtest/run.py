@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Host-side orchestrator and verifier for the in-game VAAPI recorder playtest.
+"""Host-side orchestrator and verifier for the in-game ChromaRecorder playtest.
 
 The Python process only starts/kills Geometry Dash and inspects artifacts. All
 timing and input decisions happen inside the game harness, which is compiled
-behind VAAPI_PLAYTEST and only runs when a job file exists.
+behind CHROMARECORDER_PLAYTEST and only runs when a job file exists.
 
 Run through scripts/playtest/run.sh so the shared bottle configuration is
 available in the environment.
@@ -47,13 +47,13 @@ MODS_DIR = env_path("MODS_DIR", str(GD_DIR / "geode" / "mods"))
 OUTPUT_DIR = env_path("OUTPUT_DIR")
 MOD_BUILD = env_path("MOD_GEODE")
 
-JOB_DIR = BOTTLE_PREFIX / "drive_c" / "vaapi-recorder-playtest"
+JOB_DIR = BOTTLE_PREFIX / "drive_c" / "chromarecorder-playtest"
 JOB_PATH = JOB_DIR / "job.json"
 JOB_USED_PATH = JOB_DIR / "job.json.used"
 REPORT_PATH = JOB_DIR / "report.json"
 GEODE_LOGS = GD_DIR / "geode" / "logs"
-INSTALLED_MOD = MODS_DIR / "wing.vaapi-recorder.geode"
-HELPER_NAME = "vaapi-recorder-helper"
+INSTALLED_MOD = MODS_DIR / "wing.chromarecorder.geode"
+HELPER_NAME = "chromarecorder-helper"
 GD_EXE = "C:/Geometry Dash/GeometryDash.exe"
 CASES_DIR = ROOT / "scripts" / "playtest" / "cases"
 
@@ -177,7 +177,7 @@ def helper_pids() -> set[int]:
 
 def shm_entries() -> set[str]:
     try:
-        return {str(p) for p in Path("/dev/shm").glob("vaapi-recorder-*")}
+        return {str(p) for p in Path("/dev/shm").glob("chromarecorder-*")}
     except OSError:
         return set()
 
@@ -243,7 +243,7 @@ def preflight(args) -> None:
     if args.build:
         # The mod package bundles the helper, so build the helper first.
         run_script("container/build-helper.sh")
-        run_script("container/build-mod.sh", {"VAAPI_PLAYTEST": "1"})
+        run_script("container/build-mod.sh", {"CHROMARECORDER_PLAYTEST": "1"})
     if args.install:
         run_script("scripts/install.sh")
 
@@ -252,7 +252,7 @@ def preflight(args) -> None:
     if not artifact_has_playtest_marker(MOD_BUILD):
         raise SystemExit(
             "the built mod does not contain the playtest harness; rebuild with "
-            "VAAPI_PLAYTEST=1 (or pass --build)"
+            "CHROMARECORDER_PLAYTEST=1 (or pass --build)"
         )
     if not INSTALLED_MOD.is_file():
         raise SystemExit(f"installed mod missing: {INSTALLED_MOD} (use --install)")
@@ -1178,13 +1178,13 @@ def verify(
                 )
 
     if verify_cfg.get("requireStorageBuffer"):
-        storage_tmp = result_dir / ".vaapi-recorder-tmp"
+        storage_tmp = result_dir / ".chromarecorder-tmp"
         storage_leftovers = sorted(
-            str(path) for path in storage_tmp.glob("vaapi-recorder-*")
+            str(path) for path in storage_tmp.glob("chromarecorder-*")
         ) if storage_tmp.is_dir() else []
         checks.add(
             "helper buffered in storage temp directory",
-            ".vaapi-recorder-tmp" in helper_text and "buffering " in helper_text,
+            ".chromarecorder-tmp" in helper_text and "buffering " in helper_text,
             helper_text[-300:],
         )
         checks.add(
