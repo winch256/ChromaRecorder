@@ -1224,7 +1224,7 @@ uint32_t Recorder::fps() const {
 
 double Recorder::endscreenSeconds() const {
     auto session = m_session;
-    return session ? session->settings.endscreenSeconds : 3.4;
+    return session ? session->settings.endscreenSeconds : 4.33653;
 }
 
 bool Recorder::autoStopOnMusic() const {

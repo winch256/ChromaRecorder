@@ -155,7 +155,7 @@
     },
     "buffer-location": {
       "type": "string",
-      "name": "Buffer Location",
+      "name": "Temporary Buffer Location",
       "description": "Where the video is stored before a saving the video. RAM is fast but has limited size. Storage supports much longer recordings but is less durable. RAM stores video in /dev/shm. Storage stores video in .vaapi-recorder-tmp and publishes with an instant same-filesystem move.",
       "default": "RAM",
       "one-of": ["RAM", "Storage"]

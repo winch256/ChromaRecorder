@@ -62,7 +62,7 @@ struct RecorderSettings : StreamSettings {
     bool audioEnabled = true;
     bool debugTiming = false;
     // Cached with the session so per-frame hooks never query Mod settings.
-    double endscreenSeconds = 3.4;
+    double endscreenSeconds = 4.33653;
     bool autoStopOnMusic = false;
     bool forceTps = false;
     /// On non-capture display frames, repeat the last FBO render instead of
