@@ -52,7 +52,7 @@
       "type": "float",
       "name": "Extra Seconds After Level End",
       "description": "Minimum wait after level end before the automatic stop is considered. In Delay + music end mode, recording continues until the background music channel stops as well.",
-      "default": 3.4,
+      "default": 4.336531,
       "min": 0.0,
       "max": 30.0,
       "control": {
@@ -95,7 +95,7 @@
     "preview-at-capture-rate": {
       "type": "bool",
       "name": "Preview at Capture Rate",
-      "description": "Renders the game layer only on capture frames and repeats the last rendered frame between them, matching the capture FPS and reducing preview GPU load on displays above the capture FPS. Lowers preview smoothness and adds up to one capture frame of input latency; UI outside the level still updates at display rate. Displays whose refresh rate is not a multiple of the capture FPS (such as 144 Hz at 60 fps) will judder. Off by default.",
+      "description": "Renders the game layer only on capture frames and repeats the last rendered frame between them, matching the capture FPS and reducing preview GPU load on displays above the capture FPS. Lowers preview smoothness and adds up to one capture frame of input latency; UI outside the level still updates at display rate. Displays whose refresh rate is not a multiple of the capture FPS (such as 144 Hz at 60 fps) will judder.",
       "default": false
     },
     "debug-timing": {
@@ -111,7 +111,7 @@
     "global-quality": {
       "type": "int",
       "name": "CQP Quality (-global_quality)",
-      "description": "Constant-quality level 1-51. Lower means better quality and larger files. 0 is invalid because ffmpeg treats it as unset.",
+      "description": "Constant-quality level 1-51. Lower means better quality and larger files.",
       "default": 20,
       "min": 1,
       "max": 51,
@@ -122,26 +122,26 @@
     "encoder-preset": {
       "type": "string",
       "name": "Encoder Preset",
-      "description": "Encoder speed/quality tradeoff passed to ffmpeg as a packed compression level. Balance with Pre-Encode and VBAQ enabled uses the AMD-recommended level.",
+      "description": "Encoder speed/quality tradeoff passed to ffmpeg as a packed compression level.",
       "default": "Balance",
       "one-of": ["Speed", "Balance", "Quality", "High Quality"]
     },
     "pre-encode": {
       "type": "bool",
       "name": "Pre-Encode",
-      "description": "Enables the driver pre-encode pass. On by default with the AMD-recommended encoder configuration.",
+      "description": "Enables the driver pre-encode pass.",
       "default": true
     },
     "vbaq": {
       "type": "bool",
       "name": "VBAQ (Adaptive Quantization)",
-      "description": "Enables variance-based adaptive quantization. On by default with the AMD-recommended encoder configuration.",
+      "description": "Enables variance-based adaptive quantization.",
       "default": true
     },
     "keyframe-seconds": {
       "type": "float",
       "name": "Keyframe Interval (seconds)",
-      "description": "Converted to ffmpeg -g using Output FPS. Shorter intervals are easier to seek and edit.",
+      "description": "Shorter intervals are easier to seek and edit. Higher intervals reduces file sizes.",
       "default": 2.0,
       "min": 0.5,
       "max": 10.0,
@@ -155,8 +155,8 @@
     },
     "buffer-location": {
       "type": "string",
-      "name": "Temporary Buffer Location",
-      "description": "Where the helper stores the encoded video, PCM, and muxed MP4 before publishing. RAM uses /dev/shm and is fast but limited by its RAM/tmpfs size. Storage writes the temporary files to a hidden .vaapi-recorder-tmp folder in the output folder instead, which supports much longer recordings and publishes with an instant same-filesystem move.",
+      "name": "Buffer Location",
+      "description": "Where the video is stored before a saving the video. RAM is fast but has limited size. Storage supports much longer recordings but is less durable. .vaapi-recorder-tmp and publishes with an instant same-filesystem move. RAM stores video in /dev/shm. Storage stores video in .vaapi-recorder-tmp and publishes with an instant same-filesystem move",
       "default": "RAM",
       "one-of": ["RAM", "Storage"]
     },

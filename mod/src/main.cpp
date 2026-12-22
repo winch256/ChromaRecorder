@@ -160,7 +160,7 @@ void startRecording() {
 
     auto* playLayer = PlayLayer::get();
     if (!playLayer || !playLayer->m_level) {
-        notify("Start a level before recording.", geode::NotificationIcon::Warning);
+        notify("Start a level before recording", geode::NotificationIcon::Warning);
         return;
     }
 
@@ -169,8 +169,6 @@ void startRecording() {
         notify("Recorder failed: " + error, geode::NotificationIcon::Error);
         return;
     }
-
-    notify("Starting recording...", geode::NotificationIcon::Info);
 }
 
 void stopRecording(bool discard = false) {
@@ -179,7 +177,7 @@ void stopRecording(bool discard = false) {
         case RecorderState::Idle:
             return;
         case RecorderState::Finalizing:
-            notify("Recording is still finalizing the previous take.",
+            notify("Recording is still finalizing the previous take",
                    geode::NotificationIcon::Info);
             return;
         case RecorderState::Aborting:
@@ -187,7 +185,7 @@ void stopRecording(bool discard = false) {
         case RecorderState::Starting:
             // Nothing has been captured yet; treat stop as a clean cancel.
             if (recorder.cancel()) {
-                notify("Recording cancelled; footage discarded.",
+                notify("Recording cancelled; footage discarded",
                        geode::NotificationIcon::Info);
             }
             return;
@@ -197,11 +195,11 @@ void stopRecording(bool discard = false) {
 
     if (discard) {
         if (recorder.cancel()) {
-            notify("Recording cancelled; footage discarded.",
+            notify("Recording cancelled; footage discarded",
                    geode::NotificationIcon::Info);
         }
     } else if (recorder.stop()) {
-        notify("Stopping recording; finalizing AV1 video...",
+        notify("Stopping recording; finalizing video",
                geode::NotificationIcon::Info);
     }
 }
@@ -533,7 +531,7 @@ $on_mod(Loaded) {
 
     s_recorderListeners.push_back(
         RecordingStartedEvent().listen([] {
-            notify("Recording started.", geode::NotificationIcon::Success);
+            notify("Recording started", geode::NotificationIcon::Success);
 #ifdef VAAPI_PLAYTEST
             vaapi_recorder::playtest::onRecordingStarted();
 #endif
@@ -569,7 +567,7 @@ $on_mod(Loaded) {
     s_recorderListeners.push_back(
         RecordingOverloadedEvent().listen([](uint32_t, uint32_t) {
             notify(
-                "Encoder overloaded; try lower FPS, resolution, or quality.",
+                "Encoder can't keep up; try reducing encoding quality",
                 geode::NotificationIcon::Warning
             );
             return geode::ListenerResult::Propagate;
@@ -591,7 +589,7 @@ $on_game(Loaded) {
 
             auto* playLayer = PlayLayer::get();
             if (!playLayer) {
-                notify("Start a level before recording.", geode::NotificationIcon::Warning);
+                notify("Select a level before recording", geode::NotificationIcon::Warning);
                 return;
             }
 
