@@ -52,7 +52,7 @@
       "type": "float",
       "name": "Extra Seconds After Level End",
       "description": "Minimum wait after level end before the automatic stop is considered. In Delay + music end mode, recording continues until the background music channel stops as well.",
-      "default": 4.336531,
+      "default": 4.33653,
       "min": 0.0,
       "max": 30.0,
       "control": {
@@ -122,7 +122,7 @@
     "encoder-preset": {
       "type": "string",
       "name": "Encoder Preset",
-      "description": "Encoder speed/quality tradeoff passed to ffmpeg as a packed compression level.",
+      "description": "Encoder speed/quality tradeoff",
       "default": "Balance",
       "one-of": ["Speed", "Balance", "Quality", "High Quality"]
     },
@@ -156,7 +156,7 @@
     "buffer-location": {
       "type": "string",
       "name": "Buffer Location",
-      "description": "Where the video is stored before a saving the video. RAM is fast but has limited size. Storage supports much longer recordings but is less durable. .vaapi-recorder-tmp and publishes with an instant same-filesystem move. RAM stores video in /dev/shm. Storage stores video in .vaapi-recorder-tmp and publishes with an instant same-filesystem move",
+      "description": "Where the video is stored before a saving the video. RAM is fast but has limited size. Storage supports much longer recordings but is less durable. RAM stores video in /dev/shm. Storage stores video in .vaapi-recorder-tmp and publishes with an instant same-filesystem move.",
       "default": "RAM",
       "one-of": ["RAM", "Storage"]
     },
