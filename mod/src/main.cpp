@@ -262,8 +262,12 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
     settings.quality = overrides.quality
         ? std::clamp<uint32_t>(*overrides.quality, 1, 255)
         : quality;
-    settings.preset = overrides.preset.value_or(
-        encoderPresetFromSetting(stringSetting("encoder-preset"))
+    settings.preset = std::clamp<uint32_t>(
+        overrides.preset.value_or(
+            encoderPresetFromSetting(stringSetting("encoder-preset"))
+        ),
+        static_cast<uint32_t>(protocol::EncoderPreset::Speed),
+        static_cast<uint32_t>(protocol::EncoderPreset::HighQuality)
     );
     settings.preEncode = overrides.preEncode.value_or(boolSetting("pre-encode"));
     settings.vbaq = overrides.vbaq.value_or(boolSetting("vbaq"));

@@ -175,7 +175,6 @@ struct Recorder::Session {
     std::atomic<uint64_t> audioSamplesSent{0};
     std::atomic<uint32_t> audioGeneration{0};
     std::atomic<uint32_t> resetGeneration{0};
-    std::atomic<bool> audioDiscardRequested{false};
     std::atomic<bool> audioAbortRequested{false};
     std::atomic<bool> audioDone{false};
     // Set by the lifecycle worker on failure/cancel, and by the main thread on
@@ -2150,7 +2149,6 @@ void Recorder::discardFrames() {
     // the reset frame payload; the audio worker sends it on the PCM socket.
     const uint32_t generation = session->audioGeneration.fetch_add(1) + 1u;
     session->resetGeneration.store(generation, std::memory_order_release);
-    session->audioDiscardRequested.store(true, std::memory_order_release);
     session->queue.requestDiscard();
     session->audio.clear();
     AudioCapture::get().unpauseIfNeeded();
