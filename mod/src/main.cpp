@@ -720,8 +720,8 @@ class $modify(GameLayerHook, GJBaseGameLayer) {
         // Run after other update hooks, immediately before the vanilla
         // simulation body. This keeps frame pacing on the dt that actually
         // reaches the simulation even when a speedhack/physics mod scales dt or
-        // calls the original more than once. The capture still happens before
-        // vanilla update and before render, so the FBO point is unchanged.
+        // calls the original more than once. On a due tick the capture renders
+        // after the vanilla update, before the next scene visit.
         //
         // Do not move this tick to scheduleSelector. Cocos processes update
         // targets before selector timers, so a selector would run after the
@@ -785,19 +785,28 @@ class $modify(GameLayerHook, GJBaseGameLayer) {
 
         float frameDt = 1.f / fps * timewarp;
         float time = fields->m_totalTime + fields->m_extraTime - fields->m_lastFrameTime;
+        bool captureDue = false;
         if (time >= frameDt) {
             fields->m_extraTime = time - frameDt;
             fields->m_lastFrameTime = fields->m_totalTime;
-            // The visit hook renders after the simulation has updated the
-            // scene for this frame, so capture is requested here rather than
-            // rendered before the vanilla update.
-            Recorder::get().requestCapture();
+            captureDue = true;
+        }
+
+        GJBaseGameLayer::update(dt);
+
+        if (captureDue) {
+            // Capture after the simulation has updated the scene for this tick.
+            // Rendering here (instead of in visit()) keeps one distinct frame
+            // per simulation capture tick even when several ticks occur between
+            // display visits; visit() only presents the latest FBO.
+            auto& recorder = Recorder::get();
+            if (recorder.isRecording()) {
+                recorder.renderCaptureFrame(PlayLayer::get());
+            }
 #ifdef CHROMARECORDER_PLAYTEST
             chroma_recorder::playtest::onCapturedFrame();
 #endif
         }
-
-        GJBaseGameLayer::update(dt);
     }
 
     void visit() {
@@ -811,9 +820,8 @@ class $modify(GameLayerHook, GJBaseGameLayer) {
         }
 
         // An active level visit belongs to the recorder while recording: it
-        // either renders into the capture FBO (and presents that render when
-        // preview is visible) or deliberately draws nothing for hidden preview.
-        // Other layers keep their ordinary visit.
+        // presents the latest capture FBO or renders a preview frame on
+        // non-capture display frames. Other layers keep their ordinary visit.
         if (recorder.isRecording() &&
             static_cast<GJBaseGameLayer*>(this) ==
                 static_cast<GJBaseGameLayer*>(PlayLayer::get()) &&

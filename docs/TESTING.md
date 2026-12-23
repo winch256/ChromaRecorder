@@ -297,13 +297,16 @@ the resulting video for orientation and shader/visual regressions.
 
 ### Capture pipeline and preview policies
 
-Recording always uses the visit-owned single-render pipeline: the active level
-is rendered once into the FBO, presented, and converted/read back for video.
-**Preview at Capture Rate** is an optional preview policy under **Advanced**,
-default off; it repeats the last rendered frame on non-capture display frames.
-Record display refresh rate and output FPS for every run because the default
-display-rate preview renders the scene at display rate, while capture-rate
-preview renders only on capture ticks.
+Recording always uses the update-owned single-render pipeline: each capture
+tick renders the active level once into the FBO after the simulation update,
+then converts/reads it back for video and presents the same frame on the next
+visit. Multiple simulation ticks between display visits each capture a distinct
+frame; they are not coalesced into duplicates. **Preview at Capture Rate** is
+an optional preview policy under **Advanced**, default off; it repeats the last
+rendered frame on non-capture display frames. Record display refresh rate and
+output FPS for every run because the default display-rate preview renders the
+scene on non-capture display frames, while capture-rate preview skips those
+extra preview renders.
 
 1. **Preflight:** `./container/build-all.sh`, `./scripts/install.sh`,
    `./container/preflight.sh`.
@@ -335,15 +338,17 @@ preview renders only on capture ticks.
 9. **High-refresh pacing:** at 120 and 144 Hz with 60 fps capture, confirm
     clean 2× repeats at 120 Hz in capture-rate mode and document judder at
     144 Hz. Check normal play, Force TPS, and speedhack/timewarp alignment.
-10. **Display-lag pacing:** induce a laggy section (heavyweight level or lowered
-    display refresh) and confirm the saved video does not speed up. Extra
-    capture ticks within one display frame must become duplicate frames so
-    video/audio duration stays aligned with real elapsed time. Check both
-    preview modes and hidden preview.
+10. **Display-lag pacing:** induce a laggy section (heavyweight level, lowered
+    display refresh, or Force TPS with multiple capture ticks per display
+    frame) and confirm the saved video does not speed up or drop unique frames.
+    Each capture tick must be rendered/read back as its own frame (`captured`
+    tracks `sent`, and duplicates come only from PBO-not-ready or queue-full
+    backpressure, not coalesced ticks). Verify `mpdecimate` distinct frames
+    roughly matches `captured` and video/audio duration stays aligned with real
+    elapsed time. Check both preview modes.
 11. **Lifecycle:** pause, minimize, restore, manually restart, and stop or
-    cancel mid-take. Confirm no stale pending ticks are replayed as old scene
-    renders after resume, deferred duplicates are handled, and the next visit
-    shows the current state once without a blank display.
+    cancel mid-take. Confirm no stale capture render is replayed after resume
+    and the next visit shows the current state once without a blank display.
 12. **Required setup failure:** with an injected present-shader failure,
     confirm start fails with a clear error and tears down without launching the
     helper or leaving a session/handshake behind. There is no fallback capture
@@ -378,11 +383,12 @@ history for the historical A/B numbers (golden-frame
 * Die and respawn while recording: the same attempt is discarded as before, and
   the post-respawn take uses fresh frame timestamps.
 * Start a take on a shader level. The preview and saved video must both be
-  upright. The FBO-render guard is cleared on every render exit, and pending
-  tick and last-FBO state are cleared on stop, cancel, discard, and teardown.
+  upright. The FBO-render guard is cleared on every render exit, and
+  capture-since-visit and last-FBO state are cleared on stop, cancel, discard,
+  and teardown.
 * Pause or minimize a take, then stop and start a new take. Confirm no stale
-  pending capture renders or is carried into the next session, and restoring
-  the window shows the current scene rather than an old deferred capture.
+  capture render is carried into the next session, and restoring the window
+  shows the current scene rather than an old deferred capture.
 * Automated coverage: `death-discard`, `multi-discard`, `manual-restart`,
   `start-stop-soak`, and the REC-button cases.
 

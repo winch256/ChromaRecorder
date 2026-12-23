@@ -41,10 +41,6 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-// Cap queued capture ticks so a long stall where visit() does not run cannot
-// grow an unbounded backlog of duplicate frames. 1024 ticks is ~17 s at 60 fps.
-constexpr uint32_t kMaxPendingCaptureTicks = 1024;
-
 double elapsedMs(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
@@ -1247,11 +1243,6 @@ bool Recorder::isRenderingToFbo() const {
     return m_renderingToFbo;
 }
 
-void Recorder::requestCapture() {
-    if (!isRecording()) return;
-    if (m_capturePending < kMaxPendingCaptureTicks) ++m_capturePending;
-}
-
 bool Recorder::hasPendingRecording() const {
     return m_pendingRecord;
 }
@@ -1928,9 +1919,8 @@ bool Recorder::start(RecorderSettings settings, std::string& error) {
     const auto setupBegin = Clock::now();
 
     m_session = session;
-    m_capturePending = 0;
-    m_deferredDuplicateFrames = 0;
     m_fboRendered = false;
+    m_captureRenderedSinceVisit = false;
     m_renderTexture = std::make_unique<RenderTexture>(
         session->settings.width, session->settings.height);
     std::string setupError;
@@ -2007,10 +1997,8 @@ void Recorder::teardownCapture(bool flushPending) {
         m_renderTexture.reset();
     }
 
-    m_capturePending = 0;
-    m_deferredDuplicateFrames = 0;
     m_fboRendered = false;
-
+    m_captureRenderedSinceVisit = false;
 }
 
 void Recorder::flushPendingFrames() {
@@ -2054,7 +2042,6 @@ void Recorder::flushPendingFrames() {
                     expectedFirstFrame, elapsedMs(session->startBegin),
                     std::memory_order_relaxed);
             }
-            flushDeferredDuplicates(*session);
         } else {
             session->queue.release(slot);
         }
@@ -2147,12 +2134,10 @@ void Recorder::finishSessionState(std::shared_ptr<Session> const& session) {
 void Recorder::discardFrames() {
     auto session = m_session;
     if (!session || !isRecording()) return;
-    // Drop capture ticks requested before the reset so the first post-reset
-    // frame follows the reset timing, and forget the previous attempt's FBO
-    // so capture-rate preview renders the reset state instead of holding it.
-    m_capturePending = 0;
-    m_deferredDuplicateFrames = 0;
+    // Forget the previous attempt's FBO so capture-rate preview renders the
+    // reset state instead of holding it.
     m_fboRendered = false;
+    m_captureRenderedSinceVisit = false;
     // One generation is shared by both streams. The video worker sends it in
     // the reset frame payload; the audio worker sends it on the PCM socket.
     const uint32_t generation = session->audioGeneration.fetch_add(1) + 1u;
@@ -2233,51 +2218,32 @@ bool Recorder::harvestCompletedFrame(Session& session) {
     } else {
         ++session.pboNotReady;
     }
-    if (queued) flushDeferredDuplicates(session);
     return queued;
-}
-
-void Recorder::publishDuplicateFrames(Session& session, uint32_t count) {
-    if (count == 0) return;
-    for (uint32_t i = 0; i < count; ++i) {
-        session.queue.publishDuplicate();
-    }
-    session.duplicated.fetch_add(count, std::memory_order_relaxed);
-}
-
-void Recorder::flushDeferredDuplicates(Session& session) {
-    if (m_deferredDuplicateFrames == 0) return;
-    const uint32_t count = m_deferredDuplicateFrames;
-    m_deferredDuplicateFrames = 0;
-    publishDuplicateFrames(session, count);
 }
 
 bool Recorder::onLayerVisit(cocos2d::CCNode* node) {
     auto session = m_session;
     if (!session || !m_renderTexture || !isRecording() || !node) return false;
 
-    const uint32_t captureTicks = m_capturePending;
-    m_capturePending = 0;
-    if (captureTicks > 0) {
-        // Capture ticks own this visit: render the current scene once, issue
-        // its readback, and present that same render.
-        renderCaptureFrame(*session, node, captureTicks);
-        presentFrame();
-        return true;
+    // A capture rendered in update() already owns this display frame: present
+    // it without rendering the scene a second time. On non-capture display
+    // frames, capture-rate preview repeats the last FBO render while the
+    // default display-rate preview renders a fresh preview frame.
+    if (!m_captureRenderedSinceVisit) {
+        if (!session->settings.previewAtCaptureRate || !m_fboRendered) {
+            renderPreviewFrame(*session, node);
+        }
     }
-
-    // No capture is due. Capture-rate preview repeats the last FBO render;
-    // display-rate preview renders every visit.
-    if (!session->settings.previewAtCaptureRate || !m_fboRendered) {
-        renderPreviewFrame(*session, node);
-    }
+    m_captureRenderedSinceVisit = false;
     presentFrame();
     return true;
 }
 
-void Recorder::renderCaptureFrame(Session& session, cocos2d::CCNode* node,
-                                  uint32_t captureTicks) {
-    const bool timing = session.timingEnabled;
+void Recorder::renderCaptureFrame(cocos2d::CCNode* node) {
+    auto session = m_session;
+    if (!session || !m_renderTexture || !isRecording() || !node) return;
+
+    const bool timing = session->timingEnabled;
     const auto frameBegin = timing ? Clock::now() : Clock::time_point{};
 
     auto alignAudio = [&] {
@@ -2286,56 +2252,42 @@ void Recorder::renderCaptureFrame(Session& session, cocos2d::CCNode* node,
         // exists; sending it would make the muxed audio trail the video. This
         // runs when frame 0 is issued, not when its copy is published on the
         // next tick, so sample 0 still matches video frame 0.
-        if (!session.audioGateOpen.exchange(true, std::memory_order_acq_rel)) {
-            session.audio.clear();
+        if (!session->audioGateOpen.exchange(true, std::memory_order_acq_rel)) {
+            session->audio.clear();
             geode::log::debug("Audio aligned to frame 0 at sample {}",
-                              session.audio.producedFrames());
+                              session->audio.producedFrames());
         }
     };
 
     // Harvest the previous readback before issuing the new one, keeping the
     // one-tick asynchronous readback latency.
-    const bool queued = harvestCompletedFrame(session);
+    harvestCompletedFrame(*session);
 
     const int pbo = m_renderTexture->acquirePbo();
     if (pbo >= 0) {
-        ++session.pboIssues;
+        ++session->pboIssues;
         {
             ScopedCaptureFlag rendering(m_renderingToFbo);
             m_renderTexture->renderToFbo(
-                node, timing ? &session.render : nullptr);
+                node, timing ? &session->render : nullptr);
         }
         m_renderTexture->issuePbo(
-            pbo, session.queue.generation(),
-            timing ? &session.readback : nullptr);
+            pbo, session->queue.generation(),
+            timing ? &session->readback : nullptr);
         m_fboRendered = true;
         alignAudio();
     } else {
-        ++session.pboNoFree;
-        // The PBO ring is full, so this tick cannot be captured. The preview
-        // still needs a fresh render or the screen would freeze.
+        ++session->pboNoFree;
+        // The PBO ring is full, so this tick cannot be captured. Render a
+        // fresh FBO so the next visit still shows the current scene.
         ScopedCaptureFlag rendering(m_renderingToFbo);
         m_renderTexture->renderToFbo(
-            node, timing ? &session.render : nullptr);
+            node, timing ? &session->render : nullptr);
         m_fboRendered = true;
     }
 
-    // A laggy display frame can cover several simulation capture ticks (Force
-    // TPS runs 240 Hz substeps between visits). This visit renders and will
-    // read back one frame; fill the remaining output ticks with duplicate
-    // markers so the video timeline keeps real-time duration and does not
-    // speed up. Defer only if no frame exists to duplicate yet.
-    if (captureTicks > 1) {
-        const uint32_t extras = captureTicks - 1;
-        if (queued || session.queue.hasLastFrame()) {
-            publishDuplicateFrames(session, extras);
-        } else {
-            m_deferredDuplicateFrames = std::min(
-                kMaxPendingCaptureTicks, m_deferredDuplicateFrames + extras);
-        }
-    }
-
-    if (timing) session.frameTotal.record(Clock::now() - frameBegin);
+    m_captureRenderedSinceVisit = true;
+    if (timing) session->frameTotal.record(Clock::now() - frameBegin);
 }
 
 void Recorder::renderPreviewFrame(Session& session, cocos2d::CCNode* node) {

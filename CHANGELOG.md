@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+* **Capture cadence on laggy displays / high-TPS simulations:** capture frames are now rendered once per simulation tick in the update path, after the simulation update, instead of being coalesced in the level visit hook. `visit()` presents the latest capture without re-rendering, so a scenario with several Force-TPS/TPS-bypass substeps per display frame produces one unique video frame per capture tick instead of filling the video with synthetic duplicates. Duplicate markers are now reserved for genuine PBO/queue backpressure.
+
 ## v1.0.0
 
 First public release (protocol v13). Records Geometry Dash 2.2091 under Wine/Bottles on Linux with AV1 VAAPI video and optional lossless FLAC game audio.

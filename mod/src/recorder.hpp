@@ -186,19 +186,18 @@ public:
     /// Discards frames already queued but keeps recording for the next attempt.
     void discardFrames();
 
-    /// Records that one capture tick is due on the next visit. Called by the
-    /// update hook; the actual render happens in the visit hook after the
-    /// simulation and before the scene would normally be drawn. Main thread
-    /// only.
-    void requestCapture();
+    /// Renders one capture tick into the FBO, harvests the previous PBO, and
+    /// issues the new readback. Called by the update hook after the simulation
+    /// has updated the scene for that tick. The visit hook presents the latest
+    /// FBO without re-rendering it. Main thread only.
+    void renderCaptureFrame(cocos2d::CCNode* node);
 
-    /// Handles an active level visit while recording. Consumes capture
-    /// requests, renders into the capture FBO, issues the readback and its
-    /// duplicate markers, and applies the preview policy (present the capture
-    /// render, repeat the last render, render a preview-only frame, or draw
-    /// nothing when preview is hidden). Returns false without drawing when no
-    /// session or render target is available, so the caller can fall through to
-    /// the normal visit. Main thread only.
+    /// Handles an active level visit while recording. Presents the capture FBO
+    /// rendered for this frame, or applies the preview policy on non-capture
+    /// display frames (render a preview-only frame, or repeat the last render
+    /// with preview-at-capture-rate). Returns false without drawing when no
+    /// session or render target is available, so the caller can fall through
+    /// to the normal visit. Main thread only.
     bool onLayerVisit(cocos2d::CCNode* node);
 
     // Immutable per-session snapshot read by the frame hooks. Return safe
@@ -219,13 +218,10 @@ private:
     arc::Future<bool> waitForAudioDoneAsync(std::shared_ptr<Session> session);
     arc::Future<> finalizeAndReportAsync(std::shared_ptr<Session> session, uint32_t sentFrames);
     void finishSessionState(std::shared_ptr<Session> const& session);
-    void renderCaptureFrame(Session& session, cocos2d::CCNode* node, uint32_t captureTicks);
     void renderPreviewFrame(Session& session, cocos2d::CCNode* node);
     void presentFrame();
     void teardownCapture(bool flushPending);
     bool harvestCompletedFrame(Session& session);
-    void publishDuplicateFrames(Session& session, uint32_t count);
-    void flushDeferredDuplicates(Session& session);
     void flushPendingFrames();
     void reportError(std::string const& error);
     void reportCompletion(bool ok, std::string message, std::string path);
@@ -244,13 +240,11 @@ private:
     // Main-thread hook state. None of these are touched by the workers.
     bool m_renderingToFbo = false;
     bool m_pendingRecord = false;
-    // Capture ticks requested by update() and consumed by visit(), plus whether
-    // the FBO holds a frame that can be repeated by capture-rate preview.
-    // Coalescing several ticks into one visit emits synthetic duplicates so
-    // output frame count still tracks simulation/audio time during display lag.
-    uint32_t m_capturePending = 0;
-    uint32_t m_deferredDuplicateFrames = 0;
+    // Whether the FBO holds a rendered frame and whether the latest capture
+    // happened since the last visit (so that visit presents it instead of
+    // rendering the scene a second time).
     bool m_fboRendered = false;
+    bool m_captureRenderedSinceVisit = false;
     double m_forceTpsAccumulator = 0.0;
 };
 
