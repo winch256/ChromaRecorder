@@ -20,7 +20,7 @@ namespace chroma_recorder {
 ///
 /// Keeping every frame's duration is wasteful:
 /// an hour at 60 fps would be hundreds of thousands of samples per stage. The
-/// buckets cover sub-microsecond to second-scale stalls while staying tiny and
+/// 256 buckets cover sub-microsecond to hour-scale stalls while staying tiny and
 /// allocation-free after construction. Recording is opt-in so the production
 /// path pays only one relaxed atomic load per frame.
 class DurationHistogram {
@@ -102,7 +102,9 @@ private:
     static double bucketUpperUs(size_t bucket) {
         const unsigned bit = static_cast<unsigned>(bucket / 8);
         const unsigned fraction = static_cast<unsigned>(bucket % 8);
-        if (bit >= 40) return 1.0e9; // clamp the top of the histogram at 1000 s
+        // kBuckets is 256, so the highest bucket is bit 31, fraction 7. Its
+        // upper bound is (2^31 + 8 * 2^28 - 1) us = 2^32 - 1 us (~4295 s),
+        // which also absorbs any longer duration clamped by bucketFor().
         const uint64_t base = uint64_t{1} << bit;
         const uint64_t step = std::max<uint64_t>(1, base / 8);
         return static_cast<double>(base + static_cast<uint64_t>(fraction + 1) * step - 1);
