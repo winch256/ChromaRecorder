@@ -182,7 +182,9 @@ bool jsonBool(matjson::Value const& parent, char const* key, bool fallback) {
 
 std::optional<bool> jsonOptionalBool(matjson::Value const& parent, char const* key) {
     if (!parent.isObject() || !parent.contains(key)) return std::nullopt;
-    return parent[key].asBool().unwrapOr(false);
+    auto value = parent[key].asBool();
+    if (value.isErr()) return std::nullopt;
+    return value.unwrap();
 }
 
 std::optional<uint32_t> parseEncoderPreset(std::string const& text) {
