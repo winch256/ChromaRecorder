@@ -190,7 +190,7 @@ The settings menu passes these values to the helper in the v13 handshake and on 
 
 Preset, Pre-Encode, and VBAQ are serialized as semantic handshake fields and
 packed by the helper into the single `-compression_level` value according to
-`docs/COMPRESSION_LEVEL_FORMULA.md`. The default Balance/on/on combination maps
+`docs/COMPRESSION_LEVEL_FORMULA.txt`. The default Balance/on/on combination maps
 to `1` (equivalent to `27`), the AMD-recommended value. The UI restricts the
 preset to 0-3 and the flags to booleans; the helper passes malformed values
 through without range rejection.

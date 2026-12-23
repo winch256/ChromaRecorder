@@ -26,6 +26,7 @@ if command -v ffmpeg >/dev/null 2>&1; then
     else
         bad "host VAAPI encode failed"
     fi
+    rm -f "$OUT"
 else
     bad "host ffmpeg missing"
 fi
@@ -39,6 +40,7 @@ if [ -x "$BUNDLED_HELPER" ]; then ok "bundled helper staged at $BUNDLED_HELPER";
 
 section "Bottles sandbox ffmpeg / VAAPI"
 SANDBOX_TEST='set -e
+trap "rm -f /tmp/chromarecorder-preflight-sandbox.mp4" EXIT
 ffmpeg -hide_banner -encoders 2>/dev/null | grep -q " av1_vaapi " || exit 3
 ffmpeg -hide_banner -loglevel error -vaapi_device /dev/dri/renderD128 \
   -f lavfi -i testsrc=size=640x360:rate=30 -frames:v 10 \

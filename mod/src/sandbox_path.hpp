@@ -30,7 +30,7 @@ geode::Result<std::string> toSandboxPath(std::string_view path);
 
 /// Convert an absolute sandbox (Unix) path back into the `Z:\...` DOS path
 /// the Windows process itself must use to open it. The mod never opens Unix
-/// paths directly; this is only for in-process file writes (Step 2.5 dumps).
+/// paths directly; this is only for in-process file writes.
 std::string toDosPath(std::string_view unixPath);
 
 /// Read a value written by `scripts/install.sh` into

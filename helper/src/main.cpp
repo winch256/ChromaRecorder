@@ -1005,10 +1005,8 @@ bool reapWithTimeout(pid_t child, int timeoutMs, int& status, bool& killed) {
         ::kill(child, SIGKILL);
     }
     killed = true;
-    int ignored = 0;
     while (::waitpid(child, &status, 0) < 0 && errno == EINTR) {
     }
-    (void)ignored;
     return false;
 }
 

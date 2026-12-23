@@ -794,10 +794,10 @@ private:
     // separate FBOs: Y at full resolution and UV at half resolution from the
     // averaged 2x2 block ahead of it. Both use BT.601 limited-range
     // coefficients (Y 16..235, chroma 16..240), matching the swscale
-    // RGBA->NV12 conversion the helper used to perform (Plan section 3.1).
+    // RGBA->NV12 conversion the helper used to perform.
     // The scene is rendered with the normal projection, so the conversion
     // shaders flip v to make video row 0 the scene top. Orientation and color
-    // were verified empirically in Step 2.5 (60.37 dB plane PSNR vs swscale).
+    // were verified empirically (60.37 dB plane PSNR vs swscale).
     bool createNv12Resources(std::string& error) {
         if (m_width % 2 != 0 || m_height % 2 != 0) {
             error = "odd dimensions " + std::to_string(m_width) + "x" +
@@ -2166,7 +2166,7 @@ bool Recorder::harvestCompletedFrame(Session& session) {
     // Before starting a new readback, harvest the oldest completed one.
     // Zero timeout: a frame that is not ready becomes a duplicate marker,
     // exactly like a full queue. (A 3 ms bounded
-    // wait was tried in the Step 2.6 follow-up and changed nothing —
+    // wait was tried and changed nothing —
     // 170 vs 174 not-ready polls at 4K — because the stalls are
     // multi-tick GPU backlogs, not short fence overruns; reverted.)
     const int ready = m_renderTexture->pollPbo(generation, std::chrono::nanoseconds{0});

@@ -70,7 +70,7 @@ All structs are `#pragma pack(1)` and sized by `static_assert`.
 
 `preset`, `preEncode`, and `vbaq` are UI-constrained (preset 0–3, booleans).
 The helper does not reject out-of-range values for these fields; it maps the
-received values with the formula in `docs/COMPRESSION_LEVEL_FORMULA.md` and
+received values with the formula in `docs/COMPRESSION_LEVEL_FORMULA.txt` and
 passes `-compression_level` to ffmpeg. The default Balance/on/on combination
 maps to `1` (equivalent to `27`), the AMD-recommended setting.
 
@@ -251,7 +251,7 @@ ffmpeg uses its default encoder tuning; v13 adds `Handshake.preset`,
   now 52 bytes; `AudioHandshake` (16 bytes), `FrameHeader` (8 bytes), `Ack`,
   `FinalStatus`, `AudioHeader`, and `FinishRequest` are unchanged.
 - The helper packs the new controls into ffmpeg `-compression_level` per
-  `docs/COMPRESSION_LEVEL_FORMULA.md`; the default Balance/on/on setting is `1`.
+  `docs/COMPRESSION_LEVEL_FORMULA.txt`; the default Balance/on/on setting is `1`.
 - `FINAL` carries the expected video frame count and audio sample count; the helper
   validates them against the frames it wrote and the PCM it buffered.
 - Audio `Final` carries the final sample index.
