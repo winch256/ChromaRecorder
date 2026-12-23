@@ -177,7 +177,9 @@ arc::Future<arc::Result<>> AsyncIpc::receiveExact(void* data, size_t size) {
 arc::Future<arc::Result<>> AsyncIpc::sendPayload(uint8_t const* data, size_t size,
                                                  uint32_t index) {
     if (!m_stream) co_return arc::Err(std::string("IPC socket is closed"));
-    if (!data || size == 0) co_return arc::Err(std::string("empty IPC payload"));
+    if (!data || size == 0 || size > 0xFFFFFFFFull) {
+        co_return arc::Err(std::string("empty or oversized IPC payload"));
+    }
 
     FrameHeader header;
     header.size = static_cast<uint32_t>(size);
