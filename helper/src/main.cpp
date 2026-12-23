@@ -169,50 +169,87 @@ std::string onOff(bool enabled) {
     return enabled ? "on" : "off";
 }
 
+bool parseUnsignedOption(char const* text, uint64_t minValue, uint64_t maxValue,
+                         uint64_t& value) {
+    if (!text || *text == '\0') return false;
+    // Require plain decimal digits so signs, whitespace, and trailing junk are
+    // rejected instead of silently wrapping through atoi().
+    for (char const* cursor = text; *cursor; ++cursor) {
+        if (*cursor < '0' || *cursor > '9') return false;
+    }
+    errno = 0;
+    char* end = nullptr;
+    const unsigned long long parsed = std::strtoull(text, &end, 10);
+    if (errno == ERANGE || end == text || *end != '\0') return false;
+    if (parsed < minValue || parsed > maxValue) return false;
+    value = static_cast<uint64_t>(parsed);
+    return true;
+}
+
 bool parseArgs(int argc, char** argv, Options& out) {
     auto next = [&](int& i) -> bool { return ++i < argc; };
     for (int i = 1; i < argc; ++i) {
         std::string key = argv[i];
         if (key == "--port") {
             if (!next(i)) return false;
-            int port = std::atoi(argv[i]);
-            if (port < 1024 || port > 65535) return false;
-            out.port = static_cast<uint16_t>(port);
+            uint64_t value = 0;
+            if (!parseUnsignedOption(argv[i], 1024, 65535, value)) return false;
+            out.port = static_cast<uint16_t>(value);
         } else if (key == "--audio-port") {
             if (!next(i)) return false;
-            int port = std::atoi(argv[i]);
-            if (port < 1024 || port > 65535) return false;
-            out.audioPort = static_cast<uint16_t>(port);
+            uint64_t value = 0;
+            if (!parseUnsignedOption(argv[i], 1024, 65535, value)) return false;
+            out.audioPort = static_cast<uint16_t>(value);
         } else if (key == "--token") {
             if (!next(i)) return false;
-            out.token = std::strtoull(argv[i], nullptr, 10);
+            uint64_t value = 0;
+            if (!parseUnsignedOption(argv[i], 1, UINT64_MAX, value)) return false;
+            out.token = value;
         } else if (key == "--width") {
             if (!next(i)) return false;
-            out.width = static_cast<uint32_t>(std::atoi(argv[i]));
+            uint64_t value = 0;
+            if (!parseUnsignedOption(argv[i], 2, 16384, value)) return false;
+            out.width = static_cast<uint32_t>(value);
         } else if (key == "--height") {
             if (!next(i)) return false;
-            out.height = static_cast<uint32_t>(std::atoi(argv[i]));
+            uint64_t value = 0;
+            if (!parseUnsignedOption(argv[i], 2, 16384, value)) return false;
+            out.height = static_cast<uint32_t>(value);
         } else if (key == "--fps") {
             if (!next(i)) return false;
-            out.fps = static_cast<uint32_t>(std::atoi(argv[i]));
+            uint64_t value = 0;
+            if (!parseUnsignedOption(argv[i], 1, 120, value)) return false;
+            out.fps = static_cast<uint32_t>(value);
         } else if (key == "--codec") {
             if (!next(i)) return false;
-            out.codec = static_cast<uint32_t>(std::atoi(argv[i]));
+            uint64_t value = 0;
+            if (!parseUnsignedOption(argv[i], 2, 2, value)) return false;
+            out.codec = static_cast<uint32_t>(value);
         } else if (key == "--global-quality") {
             if (!next(i)) return false;
-            out.quality = static_cast<uint32_t>(std::atoi(argv[i]));
+            uint64_t value = 0;
+            if (!parseUnsignedOption(argv[i], 1, 255, value)) return false;
+            out.quality = static_cast<uint32_t>(value);
         } else if (key == "--gop") {
             if (!next(i)) return false;
-            out.gop = static_cast<uint32_t>(std::atoi(argv[i]));
+            uint64_t value = 0;
+            if (!parseUnsignedOption(argv[i], 1, 10000, value)) return false;
+            out.gop = static_cast<uint32_t>(value);
         } else if (key == "--preset") {
             if (!next(i)) return false;
-            out.preset = static_cast<uint32_t>(std::atoi(argv[i]));
+            uint64_t value = 0;
+            if (!parseUnsignedOption(argv[i], 0, 3, value)) return false;
+            out.preset = static_cast<uint32_t>(value);
         } else if (key == "--pre-encode") {
             if (!next(i)) return false;
-            out.preEncode = std::atoi(argv[i]) != 0;
+            uint64_t value = 0;
+            if (!parseUnsignedOption(argv[i], 0, 1, value)) return false;
+            out.preEncode = value != 0;
         } else if (key == "--vbaq") {
             if (!next(i)) return false;
-            out.vbaq = std::atoi(argv[i]) != 0;
+            uint64_t value = 0;
+            if (!parseUnsignedOption(argv[i], 0, 1, value)) return false;
+            out.vbaq = value != 0;
         } else if (key == "--output") {
             if (!next(i)) return false;
             out.output = argv[i];
@@ -235,9 +272,9 @@ bool parseArgs(int argc, char** argv, Options& out) {
             out.debugTiming = true;
         } else if (key == "--watchdog-seconds") {
             if (!next(i)) return false;
-            int seconds = std::atoi(argv[i]);
-            if (seconds < 0 || seconds > 3600) return false;
-            out.watchdogSeconds = seconds;
+            uint64_t value = 0;
+            if (!parseUnsignedOption(argv[i], 0, 3600, value)) return false;
+            out.watchdogSeconds = static_cast<int>(value);
         } else if (key == "--test-fail-restart") {
             out.testFailRestart = true;
         } else if (key == "--help") {
@@ -249,7 +286,7 @@ bool parseArgs(int argc, char** argv, Options& out) {
                 "[--debug-timing] [--watchdog-seconds N] [--log PATH]\n"
                 "  temp-dir:       temporary buffer directory; default /dev/shm\n"
                 "  diagnostics-dir: persistent directory for failure status and ffmpeg logs\n"
-                "  global-quality: 1-255 CQP value, default 110 (0 means unset)\n"
+                "  global-quality: 1-255 CQP value, default 110\n"
                 "  gop:            1-10000 keyframe interval in frames\n"
                 "  preset:         0 Speed, 1 Balance, 2 Quality, 3 High Quality; default 1\n"
                 "  pre-encode:     enable driver pre-encode pass; default 1\n"
@@ -258,21 +295,22 @@ bool parseArgs(int argc, char** argv, Options& out) {
                 "  audio:          f32le rate/channels arrive in the video handshake\n");
             std::exit(0);
         } else {
-            logLine("warn", "unknown argument: " + key);
+            logLine("error", "unknown argument: " + key);
+            return false;
         }
     }
 
     if (out.codec != 2) return false; // AV1 is the only encoder
     if (out.quality == 0 || out.quality > 255) return false;
     if (out.gop == 0 || out.gop > 10000) return false;
-    // preset/pre-encode/vbaq are constrained by the UI; the helper passes
-    // their computed compression level through without extra range checks.
+    if (out.preset > static_cast<uint32_t>(EncoderPreset::HighQuality)) return false;
     if (out.output.size() >= sizeof(Ack{}.path)) return false;
     if (out.tempDir.empty() || out.tempDir.front() != '/') return false;
     if (!out.diagnosticsDir.empty() && out.diagnosticsDir.front() != '/') return false;
 
     return out.port != 0 && out.audioPort != 0 && out.audioPort != out.port &&
            out.token != 0 && out.width != 0 && out.height != 0 &&
+           out.width % 2 == 0 && out.height % 2 == 0 &&
            out.fps != 0 && !out.output.empty();
 }
 

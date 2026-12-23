@@ -340,17 +340,32 @@ fi
 rm -f "$BAD_TEMP_FILE"
 
 # --- Invalid settings rejected before recording ----------------------------
-for BAD_QUALITY in 0 256; do
-    if "${HELPER_CMD[@]}" \
-        --port 1 --audio-port 2 --token 1 --width 640 --height 360 --fps 60 \
-        --codec 2 --global-quality "$BAD_QUALITY" --gop 120 \
-        --output "$OUTDIR/invalid-$STAMP.mp4" \
-        >/dev/null 2>&1; then
-        fail "invalid-quality-$BAD_QUALITY-rejected" "helper accepted --global-quality $BAD_QUALITY"
+VALID_CLI_ARGS=(
+    --port 27183 --audio-port 27184 --token 123456789
+    --width 640 --height 360 --fps 60 --codec 2
+    --global-quality 20 --gop 120 --preset 1 --pre-encode 1 --vbaq 1
+    --output "$OUTDIR/invalid-$STAMP.mp4"
+)
+reject_invalid_cli() {
+    local name=$1
+    shift
+    local code=0
+    timeout 5 "${HELPER_CMD[@]}" "${VALID_CLI_ARGS[@]}" "$@" >/dev/null 2>&1 || code=$?
+    if [ "$code" -eq 2 ]; then
+        pass "$name"
     else
-        pass "invalid-quality-$BAD_QUALITY-rejected"
+        fail "$name" "helper exit $code (expected 2)"
     fi
+}
+for BAD_QUALITY in 0 256; do
+    reject_invalid_cli "invalid-quality-$BAD_QUALITY-rejected" \
+        --global-quality "$BAD_QUALITY"
 done
+for BAD_PRESET in -1 4; do
+    reject_invalid_cli "invalid-preset-$BAD_PRESET-rejected" --preset "$BAD_PRESET"
+done
+reject_invalid_cli "unknown-argument-rejected" --unknown-option
+reject_invalid_cli "non-numeric-width-rejected" --width 640x
 
 # --- No RAM leftovers ------------------------------------------------------
 LEFTOVERS="$(ls /dev/shm/chromarecorder-* 2>/dev/null || true)"
