@@ -133,6 +133,12 @@ double spanMs(SteadyClock::time_point start, SteadyClock::time_point end) {
     return std::chrono::duration<double, std::milli>(end - start).count();
 }
 
+bool setCloseOnExec(int fd) {
+    const int flags = ::fcntl(fd, F_GETFD);
+    if (flags < 0) return false;
+    return ::fcntl(fd, F_SETFD, flags | FD_CLOEXEC) == 0;
+}
+
 std::string formatMs(double value) {
     char buffer[32];
     std::snprintf(buffer, sizeof(buffer), "%.2f", value);
@@ -1300,6 +1306,12 @@ int run(const Options& opt) {
         writeStatus(session.statusPath, false, 0, -1, "socket failed");
         return 1;
     }
+    if (!setCloseOnExec(listener)) {
+        logLine("error", errorMessage("fcntl(FD_CLOEXEC)"));
+        ::close(listener);
+        writeStatus(session.statusPath, false, 0, -1, "socket setup failed");
+        return 1;
+    }
     int reuse = 1;
     ::setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
 
@@ -1335,6 +1347,14 @@ int run(const Options& opt) {
         if (canceledBeforeAck()) return 1;
         logLine("error", errorMessage("accept"));
         writeStatus(session.statusPath, false, 0, -1, "accept failed");
+        return 1;
+    }
+    if (!setCloseOnExec(session.client)) {
+        if (canceledBeforeAck()) return 1;
+        logLine("error", errorMessage("fcntl(FD_CLOEXEC)"));
+        ::close(session.client);
+        session.client = -1;
+        writeStatus(session.statusPath, false, 0, -1, "accept setup failed");
         return 1;
     }
 
@@ -1390,6 +1410,11 @@ int run(const Options& opt) {
 
     if (session.audioEnabled) {
         int audioListener = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (audioListener >= 0 && !setCloseOnExec(audioListener)) {
+            logLine("error", errorMessage("fcntl(FD_CLOEXEC)"));
+            ::close(audioListener);
+            audioListener = -1;
+        }
         if (audioListener >= 0) {
             int audioReuse = 1;
             ::setsockopt(audioListener, SOL_SOCKET, SO_REUSEADDR, &audioReuse, sizeof(audioReuse));
@@ -1425,6 +1450,12 @@ int run(const Options& opt) {
         if (session.audioClient < 0) {
             logLine("error", errorMessage("accept audio client"));
             return session.failAfterAck("audio accept failed", Outcome::StreamError, -1);
+        }
+        if (!setCloseOnExec(session.audioClient)) {
+            logLine("error", errorMessage("fcntl(FD_CLOEXEC)"));
+            ::close(session.audioClient);
+            session.audioClient = -1;
+            return session.failAfterAck("audio client setup failed", Outcome::StreamError, -1);
         }
         if (opt.watchdogSeconds > 0) {
             setReceiveTimeout(session.audioClient, opt.watchdogSeconds + 1);
