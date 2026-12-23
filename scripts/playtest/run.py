@@ -959,6 +959,11 @@ def verify(
     )
     checks.add("job file consumed", job_consumed)
     output = Path(report["outputPath"]) if report and report.get("outputPath") else None
+    diagnostics_dir = (
+        Path(report["diagnosticsDir"])
+        if report and report.get("diagnosticsDir")
+        else result_dir / "diagnostics"
+    )
 
     if artifact_mode == "absent":
         if verify_cfg.get("emptyOutputPath", True):
@@ -968,13 +973,19 @@ def verify(
             for path in result_dir.iterdir()
             if path.name.endswith((".mp4", ".status.json", ".ffmpeg.log"))
         )
+        diagnostic_strays = sorted(
+            path.name for path in diagnostics_dir.glob("*")
+            if path.name.endswith((".status.json", ".ffmpeg.log"))
+        )
         checks.add("no recording artifacts", not strays, ", ".join(strays))
+        checks.add("no failure diagnostics", not diagnostic_strays,
+                   ", ".join(diagnostic_strays))
     elif artifact_mode == "error":
         mp4s = sorted(
             path.name for path in result_dir.iterdir() if path.name.endswith(".mp4")
         )
         checks.add("no final mp4", not mp4s, ", ".join(mp4s))
-        statuses = sorted(result_dir.glob("*.status.json"))
+        statuses = sorted(diagnostics_dir.glob("*.status.json"))
         checks.add("error status present", bool(statuses), ", ".join(p.name for p in statuses))
         if statuses:
             status = parse_status(statuses[0])
@@ -985,7 +996,7 @@ def verify(
                 checks.add("error status has reason", bool(status.get("reason")),
                            str(status.get("reason", "")))
         if verify_cfg.get("requireFfmpegLog"):
-            logs = sorted(result_dir.glob("*.ffmpeg.log"))
+            logs = sorted(diagnostics_dir.glob("*.ffmpeg.log"))
             checks.add("error ffmpeg log present", bool(logs), ", ".join(p.name for p in logs))
     else:
         checks.add("output path recorded", output is not None, str(output))
@@ -1084,33 +1095,28 @@ def verify(
                 checks.add("audio is not silent", peak is not None and peak > -60.0,
                            f"max_volume={peak} dB" if peak is not None else "no audio stats")
 
-            status_path = Path(str(output) + ".status.json")
-            checks.add("status file exists", status_path.is_file(), str(status_path))
-            if status_path.is_file() and verify_cfg.get("requireStatus", True):
-                output_status = parse_status(status_path)
-                checks.add("status parses", output_status is not None)
-                if output_status is not None:
-                    checks.add("status ok", output_status.get("ok") is True,
-                               str(output_status.get("reason", "")))
-                    checks.add("status ffmpeg exit 0",
-                               output_status.get("ffmpeg_exit") == 0,
-                               str(output_status.get("ffmpeg_exit")))
-                    frames = int(output_status.get("frames", 0))
-                    checks.add("status has frames", frames > 0, str(frames))
-                    if "expectedStatusFrames" in verify_cfg:
-                        target = int(verify_cfg["expectedStatusFrames"])
-                        tolerance = float(verify_cfg.get("statusFrameTolerance", 5))
-                        checks.add(
-                            "status frames match requested stop",
-                            abs(frames - target) <= tolerance,
-                            f"expected {target}±{tolerance:g}, got {frames}",
-                        )
-                    expected_frames = duration * expected_fps
-                    checks.add(
-                        "status frames match duration",
-                        expected_frames <= 0 or abs(frames - expected_frames) <= max(5.0, expected_frames * 0.05),
-                        f"frames={frames}, duration*{expected_fps}={expected_frames:.1f}",
-                    )
+            if output:
+                checks.add("no success status sidecar", not Path(str(output) + ".status.json").exists())
+                checks.add("no success ffmpeg sidecar", not Path(str(output) + ".ffmpeg.log").exists())
+                diagnostic_sidecars = sorted(
+                    path.name for path in diagnostics_dir.glob(output.stem + "_*")
+                    if path.name.endswith((".status.json", ".ffmpeg.log"))
+                )
+                checks.add("success has no diagnostics", not diagnostic_sidecars,
+                           ", ".join(diagnostic_sidecars))
+
+            expected_frames = verify_cfg.get("expectedFrames")
+            if expected_frames is not None and video:
+                try:
+                    observed_frames = int(video.get("nb_frames", 0))
+                except (TypeError, ValueError):
+                    observed_frames = 0
+                tolerance = float(verify_cfg.get("frameTolerance", 5))
+                checks.add(
+                    "video frames match requested stop",
+                    observed_frames > 0 and abs(observed_frames - int(expected_frames)) <= tolerance,
+                    f"expected {expected_frames}±{tolerance:g}, got {observed_frames}",
+                )
 
     helper_log = None
     helper_text = ""
@@ -1329,11 +1335,19 @@ def result_output(result: dict) -> Path | None:
     return Path(path) if path else None
 
 
-def result_status(result: dict) -> dict | None:
+def result_video_frames(result: dict) -> int | None:
     output = result_output(result)
-    if output is None:
+    if output is None or not output.is_file():
         return None
-    return parse_status(Path(str(output) + ".status.json"))
+    probe = ffprobe(output)
+    video = stream_of(probe, "video") if probe else None
+    if not video:
+        return None
+    try:
+        frames = int(video.get("nb_frames", 0))
+    except (TypeError, ValueError):
+        return None
+    return frames if frames > 0 else None
 
 
 def result_duration(result: dict) -> float | None:
@@ -1360,10 +1374,8 @@ def matrix_cross_checks(results: list[dict]) -> list[dict]:
 
     on = by_name.get("force-tps-on") or {}
     off = by_name.get("force-tps-off") or {}
-    on_status = result_status(on)
-    off_status = result_status(off)
-    on_frames = int(on_status.get("frames", 0)) if on_status else None
-    off_frames = int(off_status.get("frames", 0)) if off_status else None
+    on_frames = result_video_frames(on)
+    off_frames = result_video_frames(off)
     frame_ok = (
         on_frames is not None
         and off_frames is not None

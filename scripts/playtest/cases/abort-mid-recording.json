@@ -20,7 +20,6 @@
     "fps": 60,
     "artifacts": "absent",
     "requireCompletedLevel": false,
-    "requireStatus": false,
     "discards": 0
   }
 }

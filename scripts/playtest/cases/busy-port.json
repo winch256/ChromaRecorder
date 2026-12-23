@@ -26,7 +26,6 @@
     "requireRecordingStart": false,
     "requireFrameHandoff": false,
     "requireCompletedLevel": false,
-    "requireStatus": false,
     "requireHelperFinished": false,
     "requireHelperAbort": false,
     "discards": 0,

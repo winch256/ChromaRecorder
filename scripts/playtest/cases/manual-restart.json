@@ -21,7 +21,6 @@
     "audio": true,
     "fps": 60,
     "requireCompletedLevel": true,
-    "requireStatus": true,
     "discards": 1,
     "helperDiscardLogs": 1,
     "minDurationSeconds": 3.0,

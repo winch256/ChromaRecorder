@@ -29,7 +29,6 @@
     "requireHelperFinished": true,
     "requireHelperAbort": false,
     "requireCompletedLevel": false,
-    "requireStatus": false,
     "omitLogMarkers": ["PLAYTEST result"],
     "helperLogMarkers": ["finished frames=", "outcome=stream error"]
   }

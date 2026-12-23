@@ -22,7 +22,6 @@
     "fps": 60,
     "artifacts": "absent",
     "requireCompletedLevel": false,
-    "requireStatus": false,
     "discards": 0,
     "logMarkers": ["PLAYTEST action=quit"]
   }

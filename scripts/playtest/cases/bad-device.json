@@ -25,7 +25,6 @@
     "requireRecordingStart": true,
     "requireFrameHandoff": false,
     "requireCompletedLevel": false,
-    "requireStatus": false,
     "requireHelperFinished": true,
     "requireHelperAbort": false,
     "helperLogMarkers": ["outcome=encoder error"]

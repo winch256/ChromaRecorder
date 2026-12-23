@@ -63,7 +63,8 @@ ok: True frames: 120 ffmpeg_exit: 0
 Expected verification:
 
 ```sh
-cat "$OUT.status.json"
+[ ! -e "$OUT.status.json" ]
+[ ! -e "$OUT.ffmpeg.log" ]
 ffprobe -v error -show_entries \
   stream=codec_name,codec_type,width,height,nb_frames,sample_rate,channels \
   -of default=nw=1 "$OUT"
@@ -160,7 +161,7 @@ CHROMARECORDER_PLAYTEST=1 ./container/build-mod.sh
 * Repeat with `--global-quality 51 --gop 600`.
 * Confirm the default handshake logs `preset Balance, pre-encode on, vbaq on, compression_level 1` (AMD-recommended, equivalent to 27), and `--preset 2 --pre-encode 1 --vbaq 1` logs `preset Quality, pre-encode on, vbaq on, compression_level 29`. `--preset 0 --pre-encode 0 --vbaq 0` logs `compression_level 0`.
 * Create a dummy existing output file and re-run: both the ack and final status should print a `_2.mp4` path, the new video should be written there, and the original should remain untouched.
-* Confirm no warning like `No quality level set` appears in `<output>.ffmpeg.log` for valid qualities (1-51).
+* Confirm successful recordings leave no `.status.json` or `.ffmpeg.log` beside the MP4.
 * Confirm invalid values (e.g. `--global-quality 0`) are rejected by the helper with exit code 2 and a CLI error message.
 
 ### Resolution regression check
@@ -191,7 +192,7 @@ python3 scripts/helper-selftest.py --port 27183 --audio-port 27184 --token 12345
   --reset-after 30 --reset-after 60 --output "$OUT"
 ```
 
-Expected client output includes `discarded 30 frames; continuing generation 1 at ...` then `discarded 60 frames; continuing generation 2 at ...`, with final `frames: 60` — only the surviving attempt. Confirm the final `.status.json` reports `ok: true`, the helper log contains two `discarding attempt` lines and `PCM buffered: 48000 samples, stale 0, gap 0`, the final MP4 has one video and one audio stream both one second long, no partial file from a discarded attempt remains in the output directory, and no stale `/dev/shm/chromarecorder-*` file remains. Omit the second `--reset-after` for a single discard, and repeat with `--no-audio` to check video-only discard.
+Expected client output includes `discarded 30 frames; continuing generation 1 at ...` then `discarded 60 frames; continuing generation 2 at ...`, with final `frames: 60` — only the surviving attempt. Confirm the final status returned over IPC is successful, no `.status.json` or `.ffmpeg.log` is left beside the MP4, the helper log contains two `discarding attempt` lines and `PCM buffered: 48000 samples, stale 0, gap 0`, the final MP4 has one video and one audio stream both one second long, no partial file from a discarded attempt remains in the output directory, and no stale `/dev/shm/chromarecorder-*` file remains. Omit the second `--reset-after` for a single discard, and repeat with `--no-audio` to check video-only discard.
 
 ## 4. Wine launch / IPC smoke test
 
@@ -203,7 +204,7 @@ With GD running in the bottle, start a recording and check:
 * Geode log shows `Recording started ... AV1 CQP ..., gop ..., preset ..., pre-encode ..., vbaq ..., audio 48000 Hz/2 ch` (or `audio disabled`) and `Audio tap attached: ... s lock-free ring` when audio is enabled.
 * The level info screen shows a small **REC** button in the top-left corner, below the back button, without covering level stats or play controls.
 * Stopping produces an in-game "Recording saved: <filename>" notice with the path from `FinalStatus` (not just the earlier ack).
-* `status.json` says `"ok": true`, the MP4 probes as AV1 plus FLAC, and playback contains both picture and game audio.
+* The IPC final status is successful, the MP4 probes as AV1 plus FLAC, and playback contains both picture and game audio; no success sidecars are created.
 * Changing **CQP Quality**, **Encoder Preset**, **Pre-Encode**, **VBAQ**, **Keyframe Interval**, or **Record Game Audio** in the Geode settings menu changes the next recording's Geode or helper log. Changing **Automatic Stop** or **Extra Seconds After Level End** changes when the Geode log reports the automatic stop. Async depth, B-frame depth, and tile layout are not settings or helper flags; ffmpeg leaves those options unset and uses its defaults.
 * No orphan helper remains after GD exits.
 

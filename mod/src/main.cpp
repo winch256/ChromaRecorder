@@ -346,6 +346,12 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
         recordPathError("VAAPI device", converted.unwrapErr());
     }
     settings.sessionLog = overrides.sessionLog.value_or("");
+    auto diagnosticsDir = Mod::get()->getSaveDir() / "diagnostics";
+    if (auto converted = toSandboxPath(diagnosticsDir.string()); converted.isOk()) {
+        settings.diagnosticsDir = converted.unwrap();
+    } else {
+        geode::log::warn("Could not resolve diagnostics directory: {}", converted.unwrapErr());
+    }
 
     // std::random_device may throw on some implementations; keep recording
     // startup non-throwing by falling back to a mixed time/address seed.

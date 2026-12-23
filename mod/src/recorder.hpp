@@ -61,6 +61,8 @@ struct RecorderSettings : StreamSettings {
     /// Optional helper-side session log. Empty leaves the normal installs
     /// untouched; the playtest harness points this at the result directory.
     std::string sessionLog;
+    /// Persistent directory for failure-only status and ffmpeg diagnostics.
+    std::string diagnosticsDir;
     /// Populated by buildRecorderSettings when a path setting cannot be
     /// converted. Recorder::start turns it into a user-facing notification.
     std::string pathError;

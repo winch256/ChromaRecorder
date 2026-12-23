@@ -20,12 +20,11 @@
     "audio": true,
     "fps": 60,
     "requireCompletedLevel": false,
-    "requireStatus": true,
     "discards": 0,
     "minDurationSeconds": 0.8,
     "maxDurationSeconds": 3.0,
-    "expectedStatusFrames": 90,
-    "statusFrameTolerance": 5,
+    "expectedFrames": 90,
+    "frameTolerance": 5,
     "logMarkers": ["PLAYTEST stopping reason=stopAfterSeconds"],
     "forbidLogMarkers": ["PLAYTEST level_complete"]
   }

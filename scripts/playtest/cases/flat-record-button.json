@@ -20,7 +20,6 @@
     "audio": false,
     "fps": 60,
     "requireCompletedLevel": true,
-    "requireStatus": true,
     "requireRecordButton": true,
     "notificationTexts": ["Recording started", "Recording saved:"],
     "notificationIcons": ["success"],

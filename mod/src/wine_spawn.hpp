@@ -20,6 +20,7 @@ struct LaunchInfo {
     std::string output;
     std::string tempDir;
     std::string sessionLog;
+    std::string diagnosticsDir;
     uint16_t port = 0;
     uint16_t audioPort = 0;
     uint64_t token = 0;

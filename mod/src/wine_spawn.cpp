@@ -116,6 +116,7 @@ LaunchOutcome launchWithHelper(
     appendArg(script, "--vbaq", static_cast<uint64_t>(info.vbaq ? 1 : 0));
     appendArg(script, "--output", info.output);
     if (!info.tempDir.empty()) appendArg(script, "--temp-dir", info.tempDir);
+    if (!info.diagnosticsDir.empty()) appendArg(script, "--diagnostics-dir", info.diagnosticsDir);
     appendArg(script, "--ffmpeg", info.ffmpegPath);
     appendArg(script, "--device", info.device);
     if (!info.sessionLog.empty()) appendArg(script, "--log", info.sessionLog);

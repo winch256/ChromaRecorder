@@ -47,7 +47,8 @@ else
     HELPER_PATH="$HELPER_BUILD"
 fi
 
-mkdir -p "$OUTDIR" "$LOGDIR"
+DIAGDIR="$OUTDIR/diagnostics"
+mkdir -p "$OUTDIR" "$LOGDIR" "$DIAGDIR"
 
 if [ ! -x "$HELPER_PATH" ]; then
     echo "Missing helper: $HELPER_PATH" >&2
@@ -100,7 +101,7 @@ launch_helper() {
         --width "$width" --height "$height" --fps 60 --codec 2 \
         --global-quality "$quality" --gop "$gop" \
         "${ENCODER_ARGS[@]}" \
-        --output "$out" --ffmpeg /usr/bin/ffmpeg \
+        --output "$out" --diagnostics-dir "$DIAGDIR" --ffmpeg /usr/bin/ffmpeg \
         --device /dev/dri/renderD128 --debug-timing "$@" \
         >"$HELPER_LOG" 2>&1 &
     HELPER_PID=$!
@@ -134,12 +135,15 @@ wait_helper() {
 
 check_success() {
     local name=$1 out=$2 frames=$3
+    local stem=${out##*/}
+    stem=${stem%.mp4}
     wait_helper 120
     local code=$?
     if [ "$code" -eq 0 ] \
         && [ -f "$out" ] \
-        && grep -q '"ok": true' "$out.status.json" 2>/dev/null \
-        && grep -q "\"frames\": $frames" "$out.status.json" 2>/dev/null \
+        && [ ! -e "$out.status.json" ] \
+        && [ ! -e "$out.ffmpeg.log" ] \
+        && [ -z "$(ls "$DIAGDIR/$stem"_* 2>/dev/null || true)" ] \
         && grep -q "finished frames=$frames" "$HELPER_LOG" 2>/dev/null; then
         pass "$name"
         grep -o 'timing:.*' "$HELPER_LOG" | sed 's/^/      /'
@@ -150,12 +154,15 @@ check_success() {
 
 check_abort() {
     local name=$1 out=$2
+    local stem=${out##*/}
+    stem=${stem%.mp4}
     wait_helper 60
     local code=$?
     if [ "$code" -eq 0 ] \
         && [ ! -e "$out" ] \
         && [ ! -e "$out.status.json" ] \
         && [ ! -e "$out.ffmpeg.log" ] \
+        && [ -z "$(ls "$DIAGDIR/$stem"_* 2>/dev/null || true)" ] \
         && grep -q "recording aborted" "$HELPER_LOG" 2>/dev/null; then
         pass "$name"
     else
@@ -165,12 +172,16 @@ check_abort() {
 
 check_no_artifacts() {
     local name=$1 out=$2 expected=$3 pattern=${4:-}
+    local stem=${out##*/}
+    stem=${stem%.mp4}
     wait_helper 60
     local code=$?
-    local artifacts
+    local artifacts diag_artifacts
     artifacts="$(ls "$out"* 2>/dev/null | tr '\n' ' ' || true)"
+    diag_artifacts="$(ls "$DIAGDIR/$stem"_* 2>/dev/null | tr '\n' ' ' || true)"
     if [ "$code" -eq "$expected" ] \
         && [ -z "$artifacts" ] \
+        && [ -z "$diag_artifacts" ] \
         && { [ -z "$pattern" ] || grep -q "$pattern" "$HELPER_LOG" 2>/dev/null; }; then
         pass "$name"
     else
@@ -259,11 +270,13 @@ check_no_artifacts "final-count-mismatch-audio" "$MISMATCH_AUDIO_OUT" 1 "audio s
 # Fault injection: the helper's ffmpeg restart fails after a discard. It must
 # exit without std::terminate and without publishing a partial MP4.
 RESET_FAIL_OUT="$OUTDIR/reset-failure-$STAMP.mp4"
+RESET_FAIL_STATUS="$DIAGDIR/reset-failure-${STAMP}_123456789.status.json"
 launch_helper "$RESET_FAIL_OUT" 640 360 20 120 --test-fail-restart
 run_client "$RESET_FAIL_OUT" 640 360 120 20 120 --reset-after 10 >/dev/null 2>&1 || true
 wait_helper 60
 RESET_CODE=$?
-if [ "$RESET_CODE" -eq 1 ] && [ ! -e "$RESET_FAIL_OUT" ]; then
+if [ "$RESET_CODE" -eq 1 ] && [ ! -e "$RESET_FAIL_OUT" ] \
+    && [ -f "$RESET_FAIL_STATUS" ]; then
     pass "reset-path-failure"
 else
     fail "reset-path-failure" "helper exit $RESET_CODE; see $HELPER_LOG"
@@ -312,17 +325,19 @@ fi
 BAD_TEMP_FILE="$OUTDIR/not-a-dir-$STAMP"
 : > "$BAD_TEMP_FILE"
 BAD_TEMP_OUT="$OUTDIR/bad-temp-$STAMP.mp4"
+BAD_TEMP_STATUS="$DIAGDIR/bad-temp-${STAMP}_123456789.status.json"
 launch_helper "$BAD_TEMP_OUT" 640 360 20 120 --temp-dir "$BAD_TEMP_FILE"
 wait_helper 30
 BAD_TEMP_CODE=$?
 if [ "$BAD_TEMP_CODE" -eq 1 ] \
     && [ ! -e "$BAD_TEMP_OUT" ] \
+    && [ -f "$BAD_TEMP_STATUS" ] \
     && grep -q 'cannot create temporary directory' "$HELPER_LOG"; then
     pass "invalid-temp-dir-rejected"
 else
     fail "invalid-temp-dir-rejected" "helper exit $BAD_TEMP_CODE; see $HELPER_LOG"
 fi
-rm -f "$BAD_TEMP_FILE" "$BAD_TEMP_OUT.status.json"
+rm -f "$BAD_TEMP_FILE"
 
 # --- Invalid settings rejected before recording ----------------------------
 if "${HELPER_CMD[@]}" \

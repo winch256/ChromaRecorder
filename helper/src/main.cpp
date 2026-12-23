@@ -80,6 +80,7 @@ struct Options {
     bool vbaq = true;
     std::string output;
     std::string tempDir = "/dev/shm";
+    std::string diagnosticsDir;
     std::string log;
     std::string ffmpeg = "/usr/bin/ffmpeg";
     std::string device = "/dev/dri/renderD128";
@@ -218,6 +219,9 @@ bool parseArgs(int argc, char** argv, Options& out) {
         } else if (key == "--temp-dir") {
             if (!next(i)) return false;
             out.tempDir = argv[i];
+        } else if (key == "--diagnostics-dir") {
+            if (!next(i)) return false;
+            out.diagnosticsDir = argv[i];
         } else if (key == "--log") {
             if (!next(i)) return false;
             out.log = argv[i];
@@ -241,9 +245,10 @@ bool parseArgs(int argc, char** argv, Options& out) {
                 "usage: chromarecorder-helper --port N --audio-port N --token N "
                 "--width N --height N --fps N --global-quality N --gop N --output PATH "
                 "[--preset N] [--pre-encode 0|1] [--vbaq 0|1] "
-                "[--temp-dir DIR] [--codec N] [--ffmpeg PATH] [--device PATH] "
+                "[--temp-dir DIR] [--diagnostics-dir DIR] [--codec N] [--ffmpeg PATH] [--device PATH] "
                 "[--debug-timing] [--watchdog-seconds N] [--log PATH]\n"
                 "  temp-dir:       temporary buffer directory; default /dev/shm\n"
+                "  diagnostics-dir: persistent directory for failure status and ffmpeg logs\n"
                 "  global-quality: 1-51 CQP value (0 means unset)\n"
                 "  gop:            1-10000 keyframe interval in frames\n"
                 "  preset:         0 Speed, 1 Balance, 2 Quality, 3 High Quality; default 1\n"
@@ -264,6 +269,7 @@ bool parseArgs(int argc, char** argv, Options& out) {
     // their computed compression level through without extra range checks.
     if (out.output.size() >= sizeof(Ack{}.path)) return false;
     if (out.tempDir.empty() || out.tempDir.front() != '/') return false;
+    if (!out.diagnosticsDir.empty() && out.diagnosticsDir.front() != '/') return false;
 
     return out.port != 0 && out.audioPort != 0 && out.audioPort != out.port &&
            out.token != 0 && out.width != 0 && out.height != 0 &&
@@ -358,6 +364,11 @@ std::string jsonEscape(const std::string& value) {
 
 void writeStatus(const std::string& path, bool ok, uint64_t frames, int ffmpegExit,
                  const std::string& reason = {}) {
+    if (path.empty()) return;
+    std::error_code ec;
+    auto parent = std::filesystem::path(path).parent_path();
+    if (!parent.empty()) std::filesystem::create_directories(parent, ec);
+    if (ec) return;
     std::ofstream file(path, std::ios::trunc);
     if (!file) return;
     file << "{\n"
@@ -429,6 +440,14 @@ std::string uniquePath(const std::string& requested) {
     }
     logLine("warn", "could not find a free filename; falling back to requested path");
     return requested;
+}
+
+std::string diagnosticBasePath(const Options& opt, const std::string& output) {
+    if (opt.diagnosticsDir.empty()) return {};
+    const auto outputStem = std::filesystem::path(output).stem().string();
+    if (outputStem.empty()) return {};
+    return (std::filesystem::path(opt.diagnosticsDir) /
+            (outputStem + "_" + std::to_string(opt.token))).string();
 }
 
 constexpr const char* kTempPrefix = "chromarecorder-";
@@ -1177,16 +1196,22 @@ struct Session {
             return 0;
         }
         if (outcome == Outcome::EncoderError) {
-            auto diagnosticPath = uniquePath(plannedOutput);
-            std::string ignored;
-            ensureParent(diagnosticPath, ignored);
-            auto diagnosticLog = diagnosticPath + ".ffmpeg.log";
-            std::string logCopyError;
-            copyLogFile(buffers.log, diagnosticLog, logCopyError);
-            if (!reason.empty()) reason += "; see " + diagnosticLog;
-            else reason = "see " + diagnosticLog;
-            writeStatus(diagnosticPath + ".status.json", false, frameCount, ffmpegExit, reason);
-            sendFinalStatus(client, false, frameCount, ffmpegExit, reason, diagnosticPath);
+            auto diagnosticBase = diagnosticBasePath(opt, plannedOutput);
+            auto diagnosticLog = diagnosticBase.empty() ? std::string() : diagnosticBase + ".ffmpeg.log";
+            if (!diagnosticBase.empty()) {
+                std::string ignored;
+                ensureParent(diagnosticLog, ignored);
+                std::string logCopyError;
+                if (copyLogFile(buffers.log, diagnosticLog, logCopyError)) {
+                    if (!reason.empty()) reason += "; see " + diagnosticLog;
+                    else reason = "see " + diagnosticLog;
+                } else {
+                    if (!reason.empty()) reason += "; ";
+                    reason += "could not save ffmpeg log: " + logCopyError;
+                }
+                writeStatus(diagnosticBase + ".status.json", false, frameCount, ffmpegExit, reason);
+            }
+            sendFinalStatus(client, false, frameCount, ffmpegExit, reason, plannedOutput);
             return 1;
         }
         // Stream/setup failures are reported over the live socket only.
@@ -1203,7 +1228,8 @@ int run(const Options& opt) {
     if (session.plannedOutput != opt.output) {
         logLine("info", "output already exists; using " + session.plannedOutput);
     }
-    session.statusPath = session.plannedOutput + ".status.json";
+    auto diagnosticBase = diagnosticBasePath(opt, session.plannedOutput);
+    session.statusPath = diagnosticBase.empty() ? std::string() : diagnosticBase + ".status.json";
 
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(session.plannedOutput).parent_path(), ec);
@@ -1479,6 +1505,9 @@ int run(const Options& opt) {
             if (session.plannedOutput != opt.output) {
                 logLine("info", "next output will be " + session.plannedOutput);
             }
+            auto nextDiagnosticBase = diagnosticBasePath(opt, session.plannedOutput);
+            session.statusPath = nextDiagnosticBase.empty()
+                ? std::string() : nextDiagnosticBase + ".status.json";
             session.frameCount = 0;
             session.outcome = Outcome::StreamError;
             session.reason.clear();
@@ -1699,23 +1728,25 @@ int run(const Options& opt) {
     }
     const auto publishEnd = SteadyClock::now();
 
-    // Diagnostics are written only for encoder/publish failures. Stream
-    // failures (EOF, watchdog, count mismatch) and explicit aborts leave no
-    // MP4, status, or log artifacts.
-    const bool diagnosticsAllowed = ok || session.outcome == Outcome::EncoderError;
+    // Save ffmpeg diagnostics only for encoder/publish failures, and keep them
+    // outside the user's recording directory. Successful recordings have no
+    // status or log sidecars; stream failures and aborts leave no artifacts.
     std::string finalLogPath;
     std::string logCopyError;
     const auto logCopyStart = SteadyClock::now();
-    if (diagnosticsAllowed) {
-        std::string ignored;
-        ensureParent(finalPath, ignored);
-        finalLogPath = finalPath + ".ffmpeg.log";
-        if (!copyLogFile(session.buffers.log, finalLogPath, logCopyError) && session.reason.empty()) {
-            session.reason = logCopyError;
-        } else if (!session.reason.empty()) {
-            session.reason += "; see " + finalLogPath;
-        } else if (session.outcome == Outcome::EncoderError) {
-            session.reason = "see " + finalLogPath;
+    if (!ok && session.outcome == Outcome::EncoderError) {
+        const auto diagnosticBase = diagnosticBasePath(opt, session.plannedOutput);
+        if (!diagnosticBase.empty()) {
+            finalLogPath = diagnosticBase + ".ffmpeg.log";
+            std::string ignored;
+            ensureParent(finalLogPath, ignored);
+            if (copyLogFile(session.buffers.log, finalLogPath, logCopyError)) {
+                if (!session.reason.empty()) session.reason += "; see " + finalLogPath;
+                else session.reason = "see " + finalLogPath;
+            } else {
+                if (!session.reason.empty()) session.reason += "; ";
+                session.reason += "could not save ffmpeg log: " + logCopyError;
+            }
         }
     }
     const auto logCopyEnd = SteadyClock::now();
@@ -1743,7 +1774,6 @@ int run(const Options& opt) {
             " stored=" + (ok ? finalPath : "none"));
 
     if (ok) {
-        writeStatus(finalPath + ".status.json", true, session.frameCount, session.ffmpegExit, session.reason);
         sendFinalStatus(session.client, true, session.frameCount, session.ffmpegExit, session.reason, finalPath);
         return 0;
     }
@@ -1754,7 +1784,7 @@ int run(const Options& opt) {
     }
 
     if (session.outcome == Outcome::EncoderError) {
-        writeStatus(finalPath + ".status.json", false, session.frameCount,
+        writeStatus(session.statusPath, false, session.frameCount,
                     session.ffmpegExit, session.reason);
         sendFinalStatus(session.client, false, session.frameCount, session.ffmpegExit,
                         session.reason, finalPath);

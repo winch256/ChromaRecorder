@@ -22,7 +22,6 @@
     "requireCompletedLevel": true,
     "notificationTexts": ["Recording saved:"],
     "notificationIcons": ["success"],
-    "requireStatus": true,
     "requireFrameHandoff": true,
     "frameHandoff": { "maxDropped": 0, "maxDuplicated": 2 },
     "discards": 0,

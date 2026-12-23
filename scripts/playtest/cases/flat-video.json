@@ -21,7 +21,6 @@
     "requireCompletedLevel": true,
     "notificationTexts": ["Recording saved:"],
     "notificationIcons": ["success"],
-    "requireStatus": true,
     "discards": 0,
     "minDurationSeconds": 3.0,
     "maxDurationSeconds": 30.0

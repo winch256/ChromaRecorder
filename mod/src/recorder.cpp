@@ -148,6 +148,9 @@ bool prepareRecorderPaths(RecorderSettings& settings, std::string& error) {
     if (!settings.sessionLog.empty()) {
         if (!convert(settings.sessionLog, "Session log")) return false;
     }
+    if (!settings.diagnosticsDir.empty()) {
+        if (!convert(settings.diagnosticsDir, "Diagnostics directory")) return false;
+    }
     return true;
 }
 
@@ -1708,6 +1711,7 @@ arc::Future<> Recorder::runLifecycleAsync(std::shared_ptr<Session> session) {
     launch.output = session->settings.output;
     launch.tempDir = session->settings.tempDir;
     launch.sessionLog = session->settings.sessionLog;
+    launch.diagnosticsDir = session->settings.diagnosticsDir;
     launch.port = session->settings.port;
     launch.audioPort = session->settings.audioPort;
     launch.token = session->settings.token;
@@ -1746,7 +1750,11 @@ arc::Future<> Recorder::runLifecycleAsync(std::shared_ptr<Session> session) {
     const auto videoConnectBegin = Clock::now();
     auto videoConn = co_await session->ipc.connect(session->settings, &session->cancelRequested);
     if (!videoConn) {
-        co_await fail(videoConn.unwrapErr());
+        auto connectError = videoConn.unwrapErr();
+        if (!session->settings.diagnosticsDir.empty()) {
+            connectError += "; helper diagnostics directory: " + session->settings.diagnosticsDir;
+        }
+        co_await fail(std::move(connectError));
         co_return;
     }
     session->startupVideoConnectMs = elapsedMs(videoConnectBegin);

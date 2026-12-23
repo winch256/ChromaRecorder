@@ -119,6 +119,7 @@ struct State {
     std::string error;
     std::string outputPath;
     std::string helperLogPath;
+    std::string diagnosticsDir;
     std::string startedAt;
     std::string finishedAt;
     bool recordButtonSeen = false;
@@ -287,6 +288,7 @@ void writeReport() {
         {"outputPath", g_state.outputPath},
         {"outputs", outputs},
         {"helperLog", g_state.helperLogPath},
+        {"diagnosticsDir", g_state.diagnosticsDir},
         {"discards", static_cast<int64_t>(g_state.discards)},
         {"completedLevel", g_state.completed},
         {"error", g_state.error},
@@ -752,6 +754,10 @@ void onPlayLayerEntered() {
 
     g_state.settings = buildRecorderSettings(playLayer->m_level, g_state.job.overrides);
     g_state.outputPath = g_state.settings.output;
+    auto outputSlash = g_state.settings.output.find_last_of('/');
+    g_state.diagnosticsDir = outputSlash == std::string::npos
+        ? std::string() : g_state.settings.output.substr(0, outputSlash) + "/diagnostics";
+    g_state.settings.diagnosticsDir = g_state.diagnosticsDir;
     g_state.helperLogPath = g_state.settings.output + ".helper.log";
     g_state.settings.sessionLog = g_state.helperLogPath;
     g_state.musicStopFrame = 0;

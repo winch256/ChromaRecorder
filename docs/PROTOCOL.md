@@ -215,10 +215,14 @@ The path in `FinalStatus` is authoritative: the helper may have picked a differe
 10. On abort the mod sends `kAbortFrameIndex` (and `Abort` on audio). The helper
     kills ffmpeg, removes artifacts, and exits without publishing.
 
-Early failures before any client connects write `<planned>.status.json`. Encoder or
-publish failures after the ack write diagnostic `.status.json`/`.ffmpeg.log` files.
-Explicit aborts, EOF/watchdog cancellations, signals, and count mismatches write no
-artifacts at all; the helper log is the only diagnostic.
+The mod passes `--diagnostics-dir` pointing at its persistent per-mod diagnostics
+folder. Early failures before any client connects and encoder/publish failures after
+the ack write `.status.json` there; encoder failures also copy `.ffmpeg.log` there.
+Names include the planned output stem and session token. Successful recordings write
+no sidecars; their final status is returned over IPC. Explicit aborts, EOF/watchdog
+cancellations, signals, and count mismatches write no diagnostics artifacts. If no
+diagnostics directory is configured (for standalone helper use), status/log files
+are omitted rather than placed beside the recording.
 
 ## Validation rules
 

@@ -363,8 +363,9 @@ a different name. `--build` and `--install` use the same selected bottle. Runnin
 against the normal `Geometry-Dash` bottle is allowed but logs a warning.
 
 Each run writes evidence under `$OUTPUT_DIR/playtest-<stamp>-<case>/`: the
-recording, `.status.json`, `.ffmpeg.log`, `geode.log`, a copy of the effective
-`job.json`, the harness `report.json`, and the verifier's `result.json`. Matrix
+recording, helper log, `geode.log`, a copy of the effective `job.json`, the harness
+`report.json`, and the verifier's `result.json`. Failure-only `.status.json` and
+`.ffmpeg.log` files are isolated under its `diagnostics/` subdirectory. Matrix
 runs also write `playtest-matrix-<stamp>.json` under `$OUTPUT_DIR`.
 
 The runner:
@@ -443,13 +444,13 @@ Each case carries a `_verify` block. Supported fields:
 
 `outcome` (string or list), `ok`, `audio`, `fps`, `levelSource`, `artifacts`
 (`present`/`absent`/`error`), `report` (`present`/`absent`), `errorContains`,
-`requireCompletedLevel`, `requireStatus`, `requireRecordingStart`,
+`requireCompletedLevel`, `requireRecordingStart`,
 `requireFrameHandoff`, `requireHelperLog`, `requireHelperFinished`,
 `requireHelperAbort`, `requireRecordButton`, `notificationTexts`,
 `notificationIcons`, `discards`, `minDiscards`, `discardDropsFrames`, `reason`,
 `minDurationSeconds`, `maxDurationSeconds`, `soakCycles`, `forceTps`, `queueDepth`,
 `frameHandoff`, `fixedDelaySeconds`, `fixedDelayFromHandoff`,
-`expectedStatusFrames`, `statusFrameTolerance`, `maxStartRequestMs`,
+`expectedFrames`, `frameTolerance`, `maxStartRequestMs`,
 `requireOverlapProbe`, `goldenFrame`,
 `logMarkers`, `forbidLogMarkers`,
 `logMarkerCounts`, `omitLogMarkers`, `helperLogMarkers`,
@@ -471,8 +472,8 @@ Common checks for every case:
 * `ffmpeg -v error -i <out> -f null -` decodes the whole file without errors.
 * A decoded frame is not entirely black/blank.
 * Audio is not silent when the level has sound.
-* `.status.json` has `"ok": true` and expected frame count, or is absent for
-  abort cases.
+* Successful recordings leave no `.status.json`/`.ffmpeg.log` beside the MP4;
+  failure diagnostics are written under the reported diagnostics directory.
 * No `/dev/shm/chromarecorder-*` leftovers.
 * No orphan helper process.
 * Original output file is unchanged when testing the `_2.mp4` suffix.
@@ -507,9 +508,10 @@ Case-specific checks:
 
 ## Helper session log
 
-The helper accepts `--log PATH` and writes a `<output>.helper.log` sidecar, so the
-verifier can check helper-side lines even though the Wine launch path hides
-stdout/stderr:
+The helper accepts `--log PATH` and writes a test-only `<output>.helper.log` file,
+so the verifier can check helper-side lines even though the Wine launch path hides
+stdout/stderr. Failure-only `.status.json` and `.ffmpeg.log` files go under the
+reported diagnostics directory; successful recordings leave no sidecars:
 
 * `PCM buffered: N samples, stale 0, gap 0`
 * `discarding attempt after`

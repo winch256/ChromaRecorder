@@ -20,7 +20,6 @@
     "audio": true,
     "fps": 60,
     "requireCompletedLevel": true,
-    "requireStatus": true,
     "discards": 0,
     "fixedDelaySeconds": 0.5,
     "fixedDelayFromHandoff": true,

@@ -21,7 +21,6 @@
     "queueDepth": 1,
     "frameHandoff": { "maxDropped": 0, "maxDuplicated": 5 },
     "requireCompletedLevel": true,
-    "requireStatus": true,
     "discards": 0,
     "minDurationSeconds": 3.0,
     "maxDurationSeconds": 40.0

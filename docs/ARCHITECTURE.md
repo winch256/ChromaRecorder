@@ -207,7 +207,7 @@ Rate control stays fixed at CQP. `0` is not exposed for `-global_quality` becaus
 | Spawn/bootstrap failure | Lifecycle worker reports the error, tears down main-thread capture on the next frame, returns `Starting` to `Idle`, and never starts capture. |
 | Connect/handshake failure | Same as spawn failure: error notification before any frame is captured, no helper session left behind. |
 | Cancel while `Starting` | Session abort flags interrupt both connect retries; if the handshake already won the race the socket is aborted; no MP4, status, or log artifact is produced. |
-| Helper cannot bind/port busy | Status JSON written; mod shows an error notification. |
+| Helper cannot bind/port busy | Status JSON is written under the per-mod diagnostics directory; the mod shows an error notification with that directory. |
 | Handshake rejected | Helper sends rejected ack; mod reports error. |
 | Socket error mid-recording | Mod stops capture and reports an error; the helper discards the temporary video and leaves no MP4, status, or log artifact. |
 | Temporary directory unusable | Helper rejects the handshake before Ack and writes a status file naming the directory error; mod reports the failed start. |
@@ -220,7 +220,7 @@ Rate control stays fixed at CQP. `0` is not exposed for `-global_quality` becaus
 | PBO setup fails | Recording start fails with an error notification (`Capture setup failed: PBO ring creation failed`); the session is torn down before the queue or handshake. |
 | NV12 conversion setup fails | One warning with the reason (shader compile/link, incomplete FBO, odd dimensions, or GL error), then recording start fails with an error notification carrying that reason; the session is torn down as above. |
 | Present pass setup fails | One warning with the shader/FBO reason, then recording start fails with an error notification carrying that reason; the session is torn down as above. |
-| ffmpeg exits non-zero | Helper sends reason + ffmpeg exit code and writes diagnostic `.status.json`/`.ffmpeg.log`; mod shows an error popup with the log path. |
+| ffmpeg exits non-zero | Helper sends reason + ffmpeg exit code and writes diagnostic `.status.json`/`.ffmpeg.log` under the per-mod diagnostics directory; the mod shows an error popup with the log path. |
 | Audio mux fails | Video encode result is discarded; helper reports the mux error and no partial MP4 is stored (diagnostic files may remain). |
 | GD crashes/quits | Hooks stop the session; helper's idle timeout cleans up orphans. |
 | File already exists | Helper plans `<name>_2.mp4`, `_3.mp4`, … in the ack and copies the finalized video+audio MP4 there, returning the actual path in `FinalStatus`. |
