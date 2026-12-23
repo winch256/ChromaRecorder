@@ -40,6 +40,20 @@ std::string trim(std::string_view value) {
     return std::string(value.substr(begin, end - begin));
 }
 
+bool startsWithIgnoreCase(std::string_view value, std::string_view prefix) {
+    if (value.size() < prefix.size()) return false;
+    for (size_t i = 0; i < prefix.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(value[i])) !=
+            std::tolower(static_cast<unsigned char>(prefix[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+constexpr char const* kUncPathError =
+    "network (UNC) paths are not supported; use a Z: path or a Unix path";
+
 /// Replace `\` with `/`, collapse repeated separators, and drop a trailing
 /// separator (except for the filesystem root).
 std::string normalizeSlashes(std::string value) {
@@ -217,10 +231,8 @@ geode::Result<std::string> toSandboxPath(std::string_view path) {
     // meaningful in the sandbox, so leave that for the error below.
     if (input.starts_with("\\\\?\\")) {
         input.erase(0, 4);
-        if (input.starts_with("UNC\\")) {
-            return geode::Err(
-                "network (UNC) paths are not supported; use a Z: path or a Unix path"
-            );
+        if (startsWithIgnoreCase(input, "UNC\\")) {
+            return geode::Err(std::string(kUncPathError));
         }
     }
 
@@ -272,9 +284,7 @@ geode::Result<std::string> toSandboxPath(std::string_view path) {
     }
 
     if (input.starts_with("//") || input.starts_with("\\\\")) {
-        return geode::Err(
-            "network (UNC) paths are not supported; use a Z: path or a Unix path"
-        );
+        return geode::Err(std::string(kUncPathError));
     }
 
     // `asp::fs::Path` stores Windows paths with `\` separators, including Unix
