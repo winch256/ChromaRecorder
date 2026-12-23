@@ -675,7 +675,6 @@ def verify(
     expected_ok = bool(verify_cfg.get("ok", True))
     artifact_mode = verify_cfg.get("artifacts", "present")
     report_mode = verify_cfg.get("report", "present")
-    output_status = None
 
     if report_mode == "present":
         checks.add("report present", report is not None)
@@ -1162,9 +1161,16 @@ def verify(
                         r"discarding attempt after (\d+) frames", helper_text
                     )
                 ]
-                final_frames = (
-                    int(output_status.get("frames", 0)) if output_status else None
-                )
+                finished = re.search(r"finished frames=(\d+)", helper_text)
+                final_frames = int(finished.group(1)) if finished else None
+                if final_frames is None and output is not None and output.is_file():
+                    probe = ffprobe(output)
+                    video = stream_of(probe, "video") if probe else None
+                    if video:
+                        try:
+                            final_frames = int(video.get("nb_frames", 0))
+                        except (TypeError, ValueError):
+                            final_frames = None
                 checks.add(
                     "helper discard log reports frame counts",
                     bool(discarded),
