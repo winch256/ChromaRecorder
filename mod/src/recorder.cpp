@@ -1574,7 +1574,7 @@ arc::Future<> Recorder::runAudioWorkerAsync(std::shared_ptr<Session> session) {
             session->resetGeneration.load(std::memory_order_acquire), sent);
         if (!finishResult) {
             auto finishError = finishResult.unwrapErr();
-            if (!finishError.empty()) reportError(finishError);
+            if (!stopping() && !finishError.empty()) reportError(finishError);
         }
     }
     session->audioDone.store(true, std::memory_order_release);
