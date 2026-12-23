@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## v1.0.1
 
 ### Fixes
 
 * **Capture cadence on laggy displays / high-TPS simulations:** capture frames are now rendered once per simulation tick in the update path, after the simulation update, instead of being coalesced in the level visit hook. `visit()` presents the latest capture without re-rendering, so a scenario with several Force-TPS/TPS-bypass substeps per display frame produces one unique video frame per capture tick instead of filling the video with synthetic duplicates. Duplicate markers are now reserved for genuine PBO/queue backpressure.
+
+### Improvements
+
+* Recording diagnostics are stored in the mod's diagnostics directory rather than alongside finished videos. Successful recordings no longer leave status or ffmpeg log sidecars in the output folder.
 
 ## v1.0.0
 

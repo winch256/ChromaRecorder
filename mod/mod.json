@@ -5,7 +5,7 @@
   },
   "id": "fonphone.chromarecorder",
   "name": "ChromaRecorder",
-  "version": "v1.0.0",
+  "version": "v1.0.1",
   "developer": "FonPhone",
   "description": "Records Geometry Dash under Wine/Bottles on Linux with a native AV1 VAAPI helper and optional FMOD audio capture.",
   "tags": ["utility", "offline"],

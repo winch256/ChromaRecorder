@@ -2,7 +2,7 @@
 
 Standalone Geometry Dash recording mod for Linux/Wine/Bottles with a native AV1 VAAPI hardware-encoding helper.
 
-**Status:** v1.0.0, protocol v13. First public release. v1.0.0 adds the Encoder Preset, Pre-Encode, and VBAQ controls (packed into ffmpeg `-compression_level`, defaulting to the AMD-recommended Balance/on/on combination), removes the Async Depth / B-frame Depth / Tile Layout settings, and adds FMOD pause-and-step audio lockstep for normal and slow recordings (`<= 1x`) plus opt-in Storage-backed temporary buffers. The update-owned single-render capture pipeline is the only recording design. See `CHANGELOG.md` for the full history.
+**Status:** v1.0.1, protocol v13. This patch release fixes capture cadence when multiple simulation ticks occur per display frame and moves recording diagnostics out of the video output folder. v1.0.0 was the first public release; it added the Encoder Preset, Pre-Encode, and VBAQ controls (packed into ffmpeg `-compression_level`, defaulting to the AMD-recommended Balance/on/on combination), removed the Async Depth / B-frame Depth / Tile Layout settings, and added FMOD pause-and-step audio lockstep for normal and slow recordings (`<= 1x`) plus opt-in Storage-backed temporary buffers. The update-owned single-render capture pipeline is the only recording design. See `CHANGELOG.md` for the full history.
 
 **Linux/Wine/Bottles only:** this mod runs Geometry Dash under Wine in a Linux Bottles prefix. Native Windows is not supported; the bundled helper is a native Linux ELF launched through Wine's `start /unix`.
 
