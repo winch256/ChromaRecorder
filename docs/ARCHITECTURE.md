@@ -181,7 +181,7 @@ The settings menu passes these values to the helper in the v13 handshake and on 
 
 | Setting | ffmpeg/VAAPI option | Default | Range/values |
 |---|---|---:|---|
-| CQP Quality | `-global_quality` | 20 | 1-51; lower is higher quality |
+| CQP Quality | `-global_quality` | 110 | 1-255; lower is higher quality |
 | Encoder Preset | `-compression_level` (packed) | Balance | Speed, Balance, Quality, High Quality |
 | Pre-Encode | `-compression_level` (packed) | On | Off, On |
 | VBAQ | `-compression_level` (packed) | On | Off, On |

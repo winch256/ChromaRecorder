@@ -17,7 +17,7 @@ A buffered frame queue keeps capture from stalling gameplay; when it fills, dupl
 * **Wait for Music End** (on by default) and **Extra Seconds After Level End**: wait for the end-screen delay and then for the background music channel to stop; turn **Wait for Music End** off to stop as soon as the delay expires.
 * **Force High TPS While Recording** (on by default): uses fixed 240 Hz simulation substeps while keeping real-time game speed.
 * **Preview at Capture Rate** (off by default): repeats the last rendered frame on non-capture display frames to reduce preview GPU load on high-refresh displays.
-* **CQP Quality (-global_quality)**: constant quality from 1-51; lower means higher quality.
+* **CQP Quality (-global_quality)**: constant quality from 1-255 (default 110); lower means higher quality.
 * **Encoder Preset / Pre-Encode / VBAQ**: packed into ffmpeg `-compression_level`; defaults to Balance with Pre-Encode and VBAQ on (the AMD-recommended value).
 * **Keyframe Interval (seconds)**: converted to ffmpeg `-g` using Output FPS.
 * **Temporary Buffer Location**: **RAM** uses `/dev/shm`; **Storage** uses `<output directory>/.chromarecorder-tmp` so long recordings are limited by disk space rather than `/dev/shm`.

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Improvements
+
+* **AV1 CQP quality range:** expanded `-global_quality` from 1–51 to the full AV1 range 1–255, with 110 as the new default.
+
 ## v1.0.1
 
 ### Fixes

@@ -161,7 +161,7 @@ def main() -> int:
     parser.add_argument("--height", type=int, default=2160)
     parser.add_argument("--fps", type=int, default=60)
     parser.add_argument("--frames", type=int, default=240)
-    parser.add_argument("--quality", type=int, default=20)
+    parser.add_argument("--quality", type=int, default=110)
     parser.add_argument("--gop", type=int, default=120)
     parser.add_argument("--preset", type=int, default=1)
     parser.add_argument("--pre-encode", type=int, default=1)

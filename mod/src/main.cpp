@@ -258,9 +258,9 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
         ? std::clamp<uint32_t>(*overrides.fps, 1, 120)
         : fps;
     settings.codec = 2; // AV1; argv-only (not a wire field)
-    auto quality = static_cast<uint32_t>(std::clamp<int64_t>(intSetting("global-quality"), 1, 51));
+    auto quality = static_cast<uint32_t>(std::clamp<int64_t>(intSetting("global-quality"), 1, 255));
     settings.quality = overrides.quality
-        ? std::clamp<uint32_t>(*overrides.quality, 1, 51)
+        ? std::clamp<uint32_t>(*overrides.quality, 1, 255)
         : quality;
     settings.preset = overrides.preset.value_or(
         encoderPresetFromSetting(stringSetting("encoder-preset"))

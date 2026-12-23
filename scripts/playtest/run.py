@@ -848,7 +848,7 @@ def verify(
     started_line = next(
         (line for line in log_text.splitlines() if "Recording started:" in line), ""
     )
-    expected_quality = int(record.get("quality", 20))
+    expected_quality = int(record.get("quality", 110))
     expected_gop = int(record.get("gop", 120))
     expected_preset = str(record.get("preset", "Balance"))
     expected_pre_encode = bool(record.get("preEncode", True))

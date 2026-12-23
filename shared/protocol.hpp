@@ -46,7 +46,7 @@ struct Handshake {
     uint32_t width = 0;
     uint32_t height = 0;
     uint32_t fps = 0;
-    uint32_t quality = 20;        // -global_quality (CQP), 1-51
+    uint32_t quality = 110;       // -global_quality (CQP), 1-255
     uint32_t gop = 120;           // -g, derived from output FPS + keyframe seconds
     uint32_t audioSampleRate = 0; // 0 disables audio; otherwise PCM sample rate
     uint32_t audioChannels = 0;   // 2 when audio is enabled

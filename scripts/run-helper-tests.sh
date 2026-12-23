@@ -207,7 +207,7 @@ run_success_case "audio-lead" 120 640 360 120 20 120 --audio-lead
 run_success_case "double-reset" 60 640 360 120 20 120 --reset-after 30 --reset-after 60
 run_success_case "double-reset-nv12" 60 640 360 120 20 120 --reset-after 30 --reset-after 60
 run_success_case "extreme-low" 120 640 360 120 1 30
-run_success_case "extreme-high" 120 640 360 120 51 600
+run_success_case "extreme-high" 120 640 360 120 255 600
 
 run_encoder_case() {
     local name=$1 expected=$2 width=$3 height=$4 frames=$5 quality=$6 gop=$7
@@ -340,15 +340,17 @@ fi
 rm -f "$BAD_TEMP_FILE"
 
 # --- Invalid settings rejected before recording ----------------------------
-if "${HELPER_CMD[@]}" \
-    --port 1 --audio-port 2 --token 1 --width 640 --height 360 --fps 60 \
-    --codec 2 --global-quality 0 --gop 120 \
-    --output "$OUTDIR/invalid-$STAMP.mp4" \
-    >/dev/null 2>&1; then
-    fail "invalid-quality-rejected" "helper accepted --global-quality 0"
-else
-    pass "invalid-quality-rejected"
-fi
+for BAD_QUALITY in 0 256; do
+    if "${HELPER_CMD[@]}" \
+        --port 1 --audio-port 2 --token 1 --width 640 --height 360 --fps 60 \
+        --codec 2 --global-quality "$BAD_QUALITY" --gop 120 \
+        --output "$OUTDIR/invalid-$STAMP.mp4" \
+        >/dev/null 2>&1; then
+        fail "invalid-quality-$BAD_QUALITY-rejected" "helper accepted --global-quality $BAD_QUALITY"
+    else
+        pass "invalid-quality-$BAD_QUALITY-rejected"
+    fi
+done
 
 # --- No RAM leftovers ------------------------------------------------------
 LEFTOVERS="$(ls /dev/shm/chromarecorder-* 2>/dev/null || true)"

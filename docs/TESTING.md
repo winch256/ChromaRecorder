@@ -158,11 +158,11 @@ CHROMARECORDER_PLAYTEST=1 ./container/build-mod.sh
 ## 3. Direct-setting and suffix checks
 
 * Repeat the self-test with `--global-quality 1 --gop 30`.
-* Repeat with `--global-quality 51 --gop 600`.
+* Repeat with `--global-quality 255 --gop 600`.
 * Confirm the default handshake logs `preset Balance, pre-encode on, vbaq on, compression_level 1` (AMD-recommended, equivalent to 27), and `--preset 2 --pre-encode 1 --vbaq 1` logs `preset Quality, pre-encode on, vbaq on, compression_level 29`. `--preset 0 --pre-encode 0 --vbaq 0` logs `compression_level 0`.
 * Create a dummy existing output file and re-run: both the ack and final status should print a `_2.mp4` path, the new video should be written there, and the original should remain untouched.
 * Confirm successful recordings leave no `.status.json` or `.ffmpeg.log` beside the MP4.
-* Confirm invalid values (e.g. `--global-quality 0`) are rejected by the helper with exit code 2 and a CLI error message.
+* Confirm invalid values (e.g. `--global-quality 0` and `--global-quality 256`) are rejected by the helper with exit code 2 and a CLI error message.
 
 ### Resolution regression check
 

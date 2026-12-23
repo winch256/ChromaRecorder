@@ -59,7 +59,7 @@ All structs are `#pragma pack(1)` and sized by `static_assert`.
 | `token` | `u64` | random per session, non-zero |
 | `width`, `height` | `u32` | even, game framebuffer size |
 | `fps` | `u32` | output frame rate, 1–120 |
-| `quality` | `u32` | `-global_quality` CQP, 1–51 |
+| `quality` | `u32` | `-global_quality` CQP, 1–255 (default 110) |
 | `gop` | `u32` | `-g` in frames, 1–10000 |
 | `audioSampleRate` | `u32` | `0` disables audio; else 8000–192000 |
 | `audioChannels` | `u32` | `0` when disabled; else 1–8 (mod sends 2) |
@@ -227,7 +227,7 @@ are omitted rather than placed beside the recording.
 ## Validation rules
 
 The helper rejects a handshake unless: magic/version/token match; dimensions are
-non-zero and even; fps is non-zero; quality is 1–51; GOP is 1–10000; and audio is
+non-zero and even; fps is non-zero; quality is 1–255; GOP is 1–10000; and audio is
 either fully disabled or has a rate in 8000–192000 with 1–8 channels. The
 `preset`, `preEncode`, and `vbaq` fields are constrained by the mod UI and are
 not range-validated by the helper. The audio handshake must also match the video

@@ -73,7 +73,7 @@ struct Options {
     uint32_t height = 0;
     uint32_t fps = 60;
     uint32_t codec = 2; // AV1; argv-only (not a wire field)
-    uint32_t quality = 20;       // -global_quality
+    uint32_t quality = 110;      // -global_quality
     uint32_t gop = 120;          // -g
     uint32_t preset = static_cast<uint32_t>(EncoderPreset::Balance);
     bool preEncode = true;
@@ -249,7 +249,7 @@ bool parseArgs(int argc, char** argv, Options& out) {
                 "[--debug-timing] [--watchdog-seconds N] [--log PATH]\n"
                 "  temp-dir:       temporary buffer directory; default /dev/shm\n"
                 "  diagnostics-dir: persistent directory for failure status and ffmpeg logs\n"
-                "  global-quality: 1-51 CQP value (0 means unset)\n"
+                "  global-quality: 1-255 CQP value, default 110 (0 means unset)\n"
                 "  gop:            1-10000 keyframe interval in frames\n"
                 "  preset:         0 Speed, 1 Balance, 2 Quality, 3 High Quality; default 1\n"
                 "  pre-encode:     enable driver pre-encode pass; default 1\n"
@@ -263,7 +263,7 @@ bool parseArgs(int argc, char** argv, Options& out) {
     }
 
     if (out.codec != 2) return false; // AV1 is the only encoder
-    if (out.quality == 0 || out.quality > 51) return false;
+    if (out.quality == 0 || out.quality > 255) return false;
     if (out.gop == 0 || out.gop > 10000) return false;
     // preset/pre-encode/vbaq are constrained by the UI; the helper passes
     // their computed compression level through without extra range checks.
@@ -1305,7 +1305,7 @@ int run(const Options& opt) {
         handshake.magic != kMagic || handshake.version != kVersion ||
         handshake.token != opt.token || handshake.width == 0 || handshake.height == 0 ||
         handshake.width % 2 != 0 || handshake.height % 2 != 0 || handshake.fps == 0 ||
-        handshake.quality == 0 || handshake.quality > 51 ||
+        handshake.quality == 0 || handshake.quality > 255 ||
         handshake.gop == 0 || handshake.gop > 10000 ||
         (handshake.audioSampleRate == 0
              ? handshake.audioChannels != 0

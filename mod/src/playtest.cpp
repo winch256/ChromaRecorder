@@ -528,7 +528,7 @@ bool parseJob(std::string const& text, Job& job, std::string& error) {
     job.overrides.fps = static_cast<uint32_t>(
         std::clamp<int64_t>(jsonInt(record, "fps", 60), 1, 120));
     job.overrides.quality = static_cast<uint32_t>(
-        std::clamp<int64_t>(jsonInt(record, "quality", 20), 1, 51));
+        std::clamp<int64_t>(jsonInt(record, "quality", 110), 1, 255));
     auto presetText = jsonString(record, "preset", "Balance");
     auto preset = parseEncoderPreset(presetText);
     if (!preset) {
