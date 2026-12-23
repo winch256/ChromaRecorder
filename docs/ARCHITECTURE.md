@@ -10,7 +10,7 @@ covers the runtime process/data-flow design.
 │                                                                                           │
 │  Wine process: GeometryDash.exe                 Native Linux process                      │
 │  ┌───────────────────────────────────┐          ┌──────────────────────────────────────┐  │
-│  │ Geode + wing.chromarecorder       │          │ chromarecorder-helper (native ELF)   │  │
+│  │ Geode + fonphone.chromarecorder       │          │ chromarecorder-helper (native ELF)   │  │
 │  │                                   │  spawn   │                                      │  │
 │  │ button/keybind → start()          ├─────────►│ bind 127.0.0.1:27183 (video)         │  │
 │  │   → v13 handshake                  │   TCP    │ bind 127.0.0.1:27184 (PCM)           │  │

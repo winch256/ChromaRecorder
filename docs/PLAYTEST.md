@@ -38,7 +38,7 @@ developer / CI
        └─ result.json + human-readable summary
 
 Geometry Dash (Wine)
-  └─ wing.chromarecorder + test-only harness
+  └─ fonphone.chromarecorder + test-only harness
        ├─ reads job.json after load
        ├─ loads the requested embedded/local/built-in level
        ├─ starts recording with job-provided settings

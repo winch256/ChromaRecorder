@@ -17,10 +17,10 @@ GD_DIR="${GD_DIR:-$BOTTLE_PREFIX/drive_c/Geometry Dash}"
 # helper and quotes them, so spaces and shell metacharacters are supported.
 MODS_DIR="$GD_DIR/geode/mods"
 OUTPUT_DIR="${OUTPUT_DIR:-$BOTTLE_PREFIX/drive_c/chromarecorder-renders}"
-MOD_ID="wing.chromarecorder"
+MOD_ID="fonphone.chromarecorder"
 CONFIG_DIR="$GD_DIR/geode/config/$MOD_ID"
 
-MOD_GEODE="$RECORDER_ROOT/mod/build-win/wing.chromarecorder.geode"
+MOD_GEODE="$RECORDER_ROOT/mod/build-win/fonphone.chromarecorder.geode"
 HELPER_BUILD="$RECORDER_ROOT/helper/bin/chromarecorder-helper"
 
 export RECORDER_ROOT BUILD_IMAGE HOST_UID HOST_GID

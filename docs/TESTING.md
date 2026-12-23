@@ -14,7 +14,7 @@ cd /path/to/ChromaRecorder
 
 Expected:
 
-* `mod/build-win/wing.chromarecorder.geode` exists.
+* `mod/build-win/fonphone.chromarecorder.geode` exists.
 * `helper/bin/chromarecorder-helper` is a native ELF with bundled C++ runtimes, owned by your user.
 
 ## 1. Preflight (host + Bottles sandbox)
@@ -214,7 +214,7 @@ With GD running in the bottle, start a recording and check:
 
 * Fresh bottle: install with `scripts/install.sh`, do not edit any path setting,
   and record. Confirm the bundled helper is used, `install-defaults.json` was
-  written under `geode/config/wing.chromarecorder/` (only `winePrefix` and
+  written under `geode/config/fonphone.chromarecorder/` (only `winePrefix` and
   `outputDirectory`; there is no helper-path seed), and the MP4 appears in the
   installer-created output folder.
 * Delete `install-defaults.json` and record again. Confirm recording still
