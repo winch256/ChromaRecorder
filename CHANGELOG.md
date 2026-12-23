@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## v1.0.2
+
+### Fixes
+
+* **Helper socket descriptors:** session sockets are marked close-on-exec so ffmpeg and other helper child processes cannot inherit them.
+* **Helper argument validation:** unknown options now fail with an error, numeric values must be plain decimals within their valid ranges, and NV12 dimensions must be even. Encoder preset overrides are clamped to the supported range.
+* **Video IPC payload size:** payloads larger than the 32-bit frame header limit are rejected instead of truncating the length field.
+* **Path handling:** `\\?\UNC\` path detection is now case-insensitive.
+* **Recording stop/abort:** audio finish errors during a manual stop or abort are suppressed instead of shown as failures.
+* **Playtest verifier:** malformed optional boolean overrides are ignored, and discarded frame counts are derived from the helper log rather than the removed status sidecar.
 
 ### Improvements
 
