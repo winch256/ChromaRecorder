@@ -107,13 +107,21 @@ bool prepareRecorderPaths(RecorderSettings& settings, std::string& error) {
     }
 
     if (!convert(settings.ffmpegPath, "ffmpeg path")) return false;
-    auto ffmpeg = requireSandboxFile(settings.ffmpegPath, "ffmpeg");
+    auto ffmpeg = requireSandboxFile(settings.ffmpegPath, "Bundled ffmpeg");
     if (ffmpeg.isErr()) {
-        error = ffmpeg.unwrapErr() + ". Set ffmpeg Path in the mod settings.";
+        error = ffmpeg.unwrapErr() + "; reinstall the mod (bundled AMF ffmpeg is missing)";
         return false;
     }
-
-    if (!convert(settings.device, "VAAPI device")) return false;
+    if (!settings.amfDir.empty()) {
+        if (!convert(settings.amfDir, "AMF runtime directory")) return false;
+        for (auto* lib : {"libamfrt64.so.1", "libamdenc64.so"}) {
+            auto runtime = requireSandboxFile(settings.amfDir + "/" + lib, "Bundled AMF runtime");
+            if (runtime.isErr()) {
+                error = runtime.unwrapErr() + "; reinstall the mod (bundled AMF runtime is missing)";
+                return false;
+            }
+        }
+    }
 
     if (settings.output.empty()) {
         error = "Output path is empty.";
@@ -1706,7 +1714,7 @@ arc::Future<> Recorder::runLifecycleAsync(std::shared_ptr<Session> session) {
     LaunchInfo launch;
     launch.helperPath = session->settings.helperPath;
     launch.ffmpegPath = session->settings.ffmpegPath;
-    launch.device = session->settings.device;
+    launch.amfDir = session->settings.amfDir;
     launch.output = session->settings.output;
     launch.tempDir = session->settings.tempDir;
     launch.sessionLog = session->settings.sessionLog;
@@ -1721,8 +1729,8 @@ arc::Future<> Recorder::runLifecycleAsync(std::shared_ptr<Session> session) {
     launch.quality = session->settings.quality;
     launch.gop = session->settings.gop;
     launch.preset = session->settings.preset;
-    launch.preEncode = session->settings.preEncode;
-    launch.vbaq = session->settings.vbaq;
+    launch.caq = session->settings.caq;
+    launch.motionQualityBoost = session->settings.motionQualityBoost;
     launch.debugTiming = session->settings.debugTiming;
 
     std::string error;
@@ -1802,12 +1810,13 @@ arc::Future<> Recorder::runLifecycleAsync(std::shared_ptr<Session> session) {
 
     session->startupTotalMs = elapsedMs(session->startBegin);
     geode::log::info(
-        "Recording started: {}x{}@{} -> {} (AV1 CQP {}, gop {}, preset {}, pre-encode {}, "
-        "vbaq {}, frame queue {}, audio {}, readback {}, format {})",
+        "Recording started: {}x{}@{} -> {} (AV1 QVBR level {}, gop {}, preset {}, pre-analysis on, "
+        "caq {}, motion boost {}, frame queue {}, audio {}, readback {}, format {})",
         session->settings.width, session->settings.height, session->settings.fps,
         session->settings.output, session->settings.quality, session->settings.gop,
-        presetName(session->settings.preset), onOff(session->settings.preEncode),
-        onOff(session->settings.vbaq),
+        presetName(session->settings.preset),
+        onOff(session->settings.caq),
+        onOff(session->settings.motionQualityBoost),
         session->settings.queueDepth,
         session->settings.audioSampleRate
             ? std::to_string(session->settings.audioSampleRate) + " Hz/" +
@@ -1954,12 +1963,13 @@ bool Recorder::start(RecorderSettings settings, std::string& error) {
     session->startupSetupMs = elapsedMs(setupBegin);
 
     geode::log::info(
-        "Recording requested: {}x{}@{} -> {} (AV1 CQP {}, gop {}, preset {}, pre-encode {}, "
-        "vbaq {}, frame queue {}, audio {}, readback {}, format {})",
+        "Recording requested: {}x{}@{} -> {} (AV1 QVBR level {}, gop {}, preset {}, pre-analysis on, "
+        "caq {}, motion boost {}, frame queue {}, audio {}, readback {}, format {})",
         session->settings.width, session->settings.height, session->settings.fps,
         session->settings.output, session->settings.quality, session->settings.gop,
-        presetName(session->settings.preset), onOff(session->settings.preEncode),
-        onOff(session->settings.vbaq),
+        presetName(session->settings.preset),
+        onOff(session->settings.caq),
+        onOff(session->settings.motionQualityBoost),
         session->settings.queueDepth,
         session->settings.audioSampleRate
             ? std::to_string(session->settings.audioSampleRate) + " Hz/" +

@@ -1,12 +1,12 @@
 # ChromaRecorder project
 
-Standalone Geometry Dash recording mod for Linux/Wine/Bottles with a native AV1 VAAPI hardware-encoding helper.
+Standalone Geometry Dash recording mod for Linux/Wine/Bottles with a native AV1 AMF hardware-encoding helper with a bundled ffmpeg.
 
 **Linux/Wine/Bottles only:** this mod runs Geometry Dash under Wine in a Linux Bottles prefix. Native Windows is not supported; the bundled helper is a native Linux ELF launched through Wine's `start /unix`.
 
 ## Installation (players)
 
-1. Install [Geode](https://geode-sdk.org/) for Geometry Dash 2.2091 under Wine/Bottles.
+1. Install [Geode](https://geode-sdk.org/) **6.2** for Geometry Dash 2.2091 under Wine/Bottles (the mod targets Geode 6.2; a 6.1 loader will refuse to load it).
 2. Download `fonphone.chromarecorder.geode` from the latest GitHub release and place it in the game's `geode/mods` folder.
 3. Record using the **REC** button on a level's info screen or **Ctrl+Shift+R** inside a level.
 
@@ -37,15 +37,15 @@ On a fresh install, recording works without editing any path settings. The `.geo
 
 ## Current behavior
 
-* **Capture/encoding:** Each capture tick renders the active level once into an FBO after the simulation update; that same frame is presented to the screen and converted to NV12 on the GPU for video. Non-capture display frames only render a preview (or repeat the last frame with **Preview at Capture Rate**). The NV12 planes are read back through a 5-buffer PBO ring that issues `glReadPixels` asynchronously and copies the completed frame on the next tick. The present pass, NV12 conversion, and PBO setup are required; if any fails, recording start fails with an error instead of falling back. **Preview at Capture Rate** optionally repeats the last rendered frame on non-capture display frames to match the capture FPS on high-refresh displays. The frames are encoded as AV1 with VAAPI (`av1_vaapi`) through a native helper launched by Wine `start /unix`. Temporary video, PCM, and mux files are buffered in `/dev/shm` by default, or in a hidden `.chromarecorder-tmp` folder in the output directory when **Temporary Buffer Location** is set to **Storage**; the finalized MP4 is published to the output path only after ffmpeg succeeds (a same-filesystem move in Storage mode).
+* **Capture/encoding:** Each capture tick renders the active level once into an FBO after the simulation update; that same frame is presented to the screen and converted to NV12 on the GPU for video. Non-capture display frames only render a preview (or repeat the last frame with **Preview at Capture Rate**). The NV12 planes are read back through a 5-buffer PBO ring that issues `glReadPixels` asynchronously and copies the completed frame on the next tick. The present pass, NV12 conversion, and PBO setup are required; if any fails, recording start fails with an error instead of falling back. **Preview at Capture Rate** optionally repeats the last rendered frame on non-capture display frames to match the capture FPS on high-refresh displays. The frames are encoded as AV1 with AMD AMF (`av1_amf`) by a bundled ffmpeg (built with `--enable-amf`, shipping its AMF runtime libraries in the `.geode`) driven by a native helper launched by Wine `start /unix`. Bottles' own ffmpeg is never used. Temporary video, PCM, and mux files are buffered in `/dev/shm` by default, or in a hidden `.chromarecorder-tmp` folder in the output directory when **Temporary Buffer Location** is set to **Storage**; the finalized MP4 is published to the output path only after ffmpeg succeeds (a same-filesystem move in Storage mode).
 * **Audio:** Optional FMOD master-mix capture is on by default. PCM is tapped by a pass-through DSP into a lock-free ring, streamed on a dedicated socket with monotonic sample indices, and muxed as lossless 32-bit FLAC. Audio is the clock; video may duplicate frames when encoding falls behind, but PCM is not padded, resampled, or frame-paced.
 * **Start/stop:** Level-menu **REC** arms recording, restart-and-record/stop keybind controls in-level recording, deaths/respawns discard the failed attempt and continue, exiting a level aborts the whole session, and output files never overwrite existing recordings (`_2`, `_3`, ...). Starting is asynchronous: the game thread only prepares capture while a lifecycle worker launches the helper and completes the handshake. Starting again while a take is starting, recording, or finalizing is refused rather than overlapping.
 * **Automatic stop:** By default the recorder waits for `endscreen-seconds`, then for GD's background music channel to stop. Disable **Wait for Music End** to stop as soon as the delay expires. The music wait has no timeout; the keybind is the manual escape hatch. Per-frame timing/visual settings are snapshotted at session start, so changes apply to the next recording.
-* **Settings:** AV1 CQP (`-global_quality`, 1-255, default 110), encoder preset/pre-encode/VBAQ packed into `-compression_level`, keyframe interval, frame queue depth, force-TPS, preview-at-capture-rate, record-audio, temporary buffer location (RAM `/dev/shm` by default, or Storage using a hidden `.chromarecorder-tmp` folder in the output directory), and opt-in timing logs. Async depth, B-frame depth, and tile layout are not passed to ffmpeg, so ffmpeg uses its defaults. NV12+PBO is the only readback path (GPU BT.601 conversion to NV12 before transfer). Output resolution always matches the game framebuffer.
+* **Settings:** AV1 QVBR quality level (`-qvbr_quality_level`, 1–51, default 23) with Pre-Analysis always on (AMF requires it for QVBR); encoder preset, CAQ, and High Motion Quality Boost map to AMF `-quality`, `-aq_mode`, and `-high_motion_quality_boost_enable`. There is no Pre-Encode setting because AMF reports `-preencode` incompatible with QVBR. Other settings include keyframe interval, frame queue depth, force-TPS, preview-at-capture-rate, game audio, temporary buffer location (RAM `/dev/shm` by default or Storage using `.chromarecorder-tmp`), and opt-in timing logs. Async depth, B-frame depth, and tile layout are not passed to ffmpeg, so it uses its defaults. NV12+PBO is the only readback path (GPU BT.601 conversion to NV12 before transfer). Output resolution always matches the game framebuffer.
 
 ## Known limitations
 
-* **AMD VAAPI AV1 coded size:** This stack pads 1080p to a coded `1920x1082`. Nautilus and most video players report and display the coded size, including the padded rows.
+* **AMD AMF AV1 coded size:** AMF pads odd coded heights (e.g. 1080p is coded as `1920x1082`). Nautilus and most video players report and display the coded size, including the padded rows.
 * **Music-end mode tracks music, not effects:** The level-complete fanfare is an effect. If the level song is still playing, music-end mode captures the tail naturally; if the song already ended, auto-stop falls back to the end-screen delay.
 * **FLAC in MP4:** ffmpeg/VLC handle it, but some older players may not.
 * **Fast speedhacks (`> 1x`):** Normal and slow recordings (`<= 1x`, including frame-pacing stalls) use FMOD pause-and-step lockstep so audio and video durations match. Fast speedhacks remain deferred because pausing FMOD cannot make it run faster than wall time; audio will be shorter than the simulation-time video there.
@@ -57,9 +57,9 @@ On a fresh install, recording works without editing any path settings. The `.geo
 
 ## Requirements
 
-* Geometry Dash 2.2091 (Windows) under Wine in a Bottles prefix on Linux.
-* A Linux VAAPI-capable AMD GPU with `/dev/dri/renderD128` accessible to Bottles.
-* `ffmpeg` inside the Bottles sandbox with `av1_vaapi`.
+* Geometry Dash 2.2091 (Windows) under Wine in a Bottles prefix on Linux, with the Geode 6.2 loader installed.
+* A Linux AMD GPU with AV1 AMF encode support (RDNA 3 / RX 7000-series or newer), `/dev/dri/renderD128` accessible to Bottles, and an AMD Vulkan ICD visible inside the Bottles sandbox (AMF initializes through Vulkan; Mesa RADV works).
+* Nothing else: ffmpeg (`av1_amf`) and the AMF runtime libraries ship inside the `.geode`. The Bottles sandbox ffmpeg/VA-API stack is not used.
 
 ## License
 
@@ -83,10 +83,10 @@ Eclipse Public License - v2.0. See `LICENSE.md`.
 
 ## Build/install details
 
-* Builds with `ghcr.io/geode-sdk/geode:windows` through Podman; no local compiler needed.
+* Builds with `ghcr.io/geode-sdk/geode:windows-6.2.0` (pinned; bump it together with `"geode"` in `mod/mod.json`) through Podman; no local compiler needed.
 * Dependencies come from CPM; the Geode build image sets `CPM_SOURCE_CACHE=/cpm-cache`, and the persistent `mod/build-win/` directory keeps configured dependencies between builds.
-* The helper is bundled in the `.geode` (staged from `helper/bin/` by `build-mod.sh`) and is the only copy the mod uses; `scripts/install.sh` installs only the `.geode`. It is launched by the Windows mod via Wine `start /unix`. It bundles libstdc++/libgcc but uses sandbox glibc — a fully static binary gets SIGSYS in this setup.
-* Encoding runs inside the Bottles sandbox using its ffmpeg and `/dev/dri/renderD128`.
+* The helper is bundled in the `.geode` (staged from `helper/bin/` by `build-mod.sh`) and is the only copy the mod uses; `scripts/install.sh` installs only the `.geode`. It is launched by the Windows mod via Wine `start /unix`. It bundles libstdc++/libgcc but uses sandbox glibc — a fully static binary gets SIGSYS in this setup. The bundled ffmpeg is similarly built with static FFmpeg libraries against sandbox glibc, plus the bundled `libamfrt64.so.1`/`libamdenc64.so`; build it with `./container/build-ffmpeg.sh`.
+* Encoding runs inside the Bottles sandbox using the ffmpeg and AMF runtime bundled in the `.geode`, a Vulkan-visible AMD GPU, and `/dev/dri/renderD128`.
 * Video IPC uses `ipc-port` (27183 by default); PCM uses the adjacent port (27184).
 * `container/env.sh` centralizes bottle paths; update it if your bottle path differs.
 * Native Windows is rejected at recording start with a notice instead of attempting to launch the bundled Linux helper.

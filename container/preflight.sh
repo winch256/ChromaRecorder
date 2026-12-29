@@ -12,23 +12,40 @@ section() { printf '\n== %s\n' "$1"; }
 section "Podman build image"
 if podman image exists "$BUILD_IMAGE"; then ok "$BUILD_IMAGE present"; else bad "$BUILD_IMAGE missing (run build-image.sh)"; fi
 
-section "Host GPU / VAAPI"
+section "Host GPU / Vulkan (AMF backend)"
 if [ -r /dev/dri/renderD128 ]; then ok "/dev/dri/renderD128 readable"; else bad "render node missing"; fi
-if command -v ffmpeg >/dev/null 2>&1; then
-    HOST_ENCODERS="$(ffmpeg -hide_banner -encoders 2>/dev/null || true)"
-    if grep -q " av1_vaapi " <<<"$HOST_ENCODERS"; then ok "host ffmpeg has av1_vaapi"; else bad "host ffmpeg missing av1_vaapi"; fi
-    OUT="${TMPDIR:-/tmp}/chromarecorder-preflight-host.mp4"
-    if ffmpeg -hide_banner -loglevel error -vaapi_device /dev/dri/renderD128 \
-        -f lavfi -i testsrc=size=640x360:rate=30 -frames:v 10 \
-        -vf format=nv12,hwupload -c:v av1_vaapi -rc_mode CQP -global_quality 20 \
-        -y "$OUT" >/dev/null 2>&1; then
-        ok "host VAAPI encode succeeded"
+if command -v vulkaninfo >/dev/null 2>&1; then
+    if vulkaninfo --summary 2>/dev/null | grep -qE 'AMD Radeon|RADV|AMDVLK'; then
+        ok "AMD Vulkan device visible (AMF initializes through Vulkan)"
     else
-        bad "host VAAPI encode failed"
+        warn "no AMD Vulkan device found; bundled AMF ffmpeg will fail to encode"
+    fi
+else
+    warn "vulkaninfo missing; cannot confirm the AMD Vulkan ICD AMF needs"
+fi
+
+section "Bundled ffmpeg / AMF runtime"
+BUNDLED_FFMPEG="$RECORDER_ROOT/helper/bin/chromarecorder-ffmpeg"
+BUNDLED_AMF_DIR="$RECORDER_ROOT/helper/bin"
+for p in "$BUNDLED_FFMPEG" "$BUNDLED_AMF_DIR/libamfrt64.so.1" "$BUNDLED_AMF_DIR/libamdenc64.so"; do
+    if [ -f "$p" ]; then ok "$p"; else bad "$p missing (run ./container/build-ffmpeg.sh)"; fi
+done
+if [ -x "$BUNDLED_FFMPEG" ]; then
+    if LD_LIBRARY_PATH="$BUNDLED_AMF_DIR" "$BUNDLED_FFMPEG" -hide_banner -encoders 2>/dev/null | grep -q " av1_amf "; then
+        ok "bundled ffmpeg has av1_amf"
+    else
+        bad "bundled ffmpeg missing av1_amf"
+    fi
+    OUT="${TMPDIR:-/tmp}/chromarecorder-preflight-host.mp4"
+    if LD_LIBRARY_PATH="$BUNDLED_AMF_DIR" "$BUNDLED_FFMPEG" -hide_banner -loglevel error \
+        -f lavfi -i testsrc=size=640x360:rate=30 -frames:v 10 \
+        -pix_fmt nv12 -c:v av1_amf -rc qvbr -qvbr_quality_level 23 -preanalysis 1 \
+        -y "$OUT" >/dev/null 2>&1; then
+        ok "host bundled-AMF encode succeeded"
+    else
+        bad "host bundled-AMF encode failed"
     fi
     rm -f "$OUT"
-else
-    bad "host ffmpeg missing"
 fi
 
 section "Bottles paths"
@@ -37,20 +54,32 @@ for p in "$BOTTLE_PREFIX" "$GD_DIR/GeometryDash.exe" "$GD_DIR/geode/mods"; do
 done
 BUNDLED_HELPER="$RECORDER_ROOT/mod/resources/chromarecorder-helper"
 if [ -x "$BUNDLED_HELPER" ]; then ok "bundled helper staged at $BUNDLED_HELPER"; else warn "bundled helper not staged yet (run ./container/build-all.sh)"; fi
+for p in chromarecorder-ffmpeg libamfrt64.so.1 libamdenc64.so; do
+    if [ -f "$RECORDER_ROOT/mod/resources/$p" ]; then ok "bundled $p staged in mod/resources"; else warn "bundled $p not staged yet (run ./container/build-all.sh)"; fi
+done
 
-section "Bottles sandbox ffmpeg / VAAPI"
-SANDBOX_TEST='set -e
-trap "rm -f /tmp/chromarecorder-preflight-sandbox.mp4" EXIT
-ffmpeg -hide_banner -encoders 2>/dev/null | grep -q " av1_vaapi " || exit 3
-ffmpeg -hide_banner -loglevel error -vaapi_device /dev/dri/renderD128 \
-  -f lavfi -i testsrc=size=640x360:rate=30 -frames:v 10 \
-  -vf format=nv12,hwupload -c:v av1_vaapi -rc_mode CQP -global_quality 20 \
-  -y /tmp/chromarecorder-preflight-sandbox.mp4
-ffprobe -v error -show_entries stream=codec_name -of csv=p=0 /tmp/chromarecorder-preflight-sandbox.mp4 | grep -q av1'
+section "Bottles sandbox bundled ffmpeg / AMF"
+# The sandbox cannot see helper/bin on the host, so stage a fresh copy into
+# the bottle (the same staging run-helper-tests.sh uses in Flatpak mode).
+SANDBOX_STAGE_DIR="$BOTTLE_PREFIX/drive_c/chromarecorder-helper-tests"
+mkdir -p "$SANDBOX_STAGE_DIR"
+if [ -x "$BUNDLED_FFMPEG" ]; then
+    install -m 0755 "$BUNDLED_FFMPEG" "$SANDBOX_STAGE_DIR/chromarecorder-ffmpeg"
+    install -m 0644 "$BUNDLED_AMF_DIR/libamfrt64.so.1" "$BUNDLED_AMF_DIR/libamdenc64.so" "$SANDBOX_STAGE_DIR/"
+fi
+SANDBOX_FFMPEG="$SANDBOX_STAGE_DIR/chromarecorder-ffmpeg"
+SANDBOX_TEST="set -e
+export LD_LIBRARY_PATH='$SANDBOX_STAGE_DIR'
+trap \"rm -f /tmp/chromarecorder-preflight-sandbox.mp4\" EXIT
+'$SANDBOX_FFMPEG' -hide_banner -encoders 2>/dev/null | grep -q ' av1_amf ' || exit 3
+'$SANDBOX_FFMPEG' -hide_banner -loglevel error \\
+  -f lavfi -i testsrc=size=640x360:rate=30 -frames:v 10 \\
+  -pix_fmt nv12 -c:v av1_amf -rc qvbr -qvbr_quality_level 23 -preanalysis 1 \\
+  -y /tmp/chromarecorder-preflight-sandbox.mp4"
 if flatpak run --command=sh "$BOTTLE_APP_ID" -c "$SANDBOX_TEST" >/dev/null 2>&1; then
-    ok "sandbox ffmpeg + VAAPI encode succeeded"
+    ok "sandbox bundled-ffmpeg + AMF encode succeeded"
 else
-    bad "sandbox ffmpeg + VAAPI encode failed"
+    bad "sandbox bundled-ffmpeg + AMF encode failed"
 fi
 
 section "Wine native process launch (start /unix)"

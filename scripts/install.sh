@@ -31,7 +31,7 @@ EOF
 
 echo "Installed:"
 echo "  mod:    $MODS_DIR/$(basename "$MOD_GEODE")"
-echo "  helper: bundled in the .geode"
+echo "  helper: bundled in the .geode (with bundled AMF ffmpeg + runtime)"
 echo "  output: $OUTPUT_DIR"
 echo
 echo "The mod works without editing path settings: it uses the bundled helper"

@@ -16,7 +16,7 @@ namespace chroma_recorder {
 struct LaunchInfo {
     std::string helperPath;
     std::string ffmpegPath;
-    std::string device;
+    std::string amfDir;
     std::string output;
     std::string tempDir;
     std::string sessionLog;
@@ -28,11 +28,11 @@ struct LaunchInfo {
     uint32_t height = 0;
     uint32_t fps = 60;
     uint32_t codec = 2; // AV1; argv-only (not a wire field)
-    uint32_t quality = 110;
+    uint32_t quality = 23;
     uint32_t gop = 120;
     uint32_t preset = static_cast<uint32_t>(protocol::EncoderPreset::Balance);
-    bool preEncode = true;
-    bool vbaq = true;
+    bool caq = true;
+    bool motionQualityBoost = true;
     bool debugTiming = false;
 };
 

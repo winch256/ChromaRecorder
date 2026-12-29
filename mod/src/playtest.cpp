@@ -247,8 +247,8 @@ void writeReport() {
         {"quality", static_cast<int64_t>(g_state.settings.quality)},
         {"gop", static_cast<int64_t>(g_state.settings.gop)},
         {"preset", encoderPresetName(g_state.settings.preset)},
-        {"preEncode", g_state.settings.preEncode},
-        {"vbaq", g_state.settings.vbaq},
+        {"caq", g_state.settings.caq},
+        {"motionQualityBoost", g_state.settings.motionQualityBoost},
     });
 
     auto outputs = matjson::Value::array();
@@ -530,7 +530,7 @@ bool parseJob(std::string const& text, Job& job, std::string& error) {
     job.overrides.fps = static_cast<uint32_t>(
         std::clamp<int64_t>(jsonInt(record, "fps", 60), 1, 120));
     job.overrides.quality = static_cast<uint32_t>(
-        std::clamp<int64_t>(jsonInt(record, "quality", 110), 1, 255));
+        std::clamp<int64_t>(jsonInt(record, "quality", 23), 1, 51));
     auto presetText = jsonString(record, "preset", "Balance");
     auto preset = parseEncoderPreset(presetText);
     if (!preset) {
@@ -538,8 +538,8 @@ bool parseJob(std::string const& text, Job& job, std::string& error) {
         return false;
     }
     job.overrides.preset = *preset;
-    job.overrides.preEncode = jsonBool(record, "preEncode", true);
-    job.overrides.vbaq = jsonBool(record, "vbaq", true);
+    job.overrides.caq = jsonBool(record, "caq", true);
+    job.overrides.motionQualityBoost = jsonBool(record, "motionQualityBoost", true);
     job.overrides.gop = static_cast<uint32_t>(
         std::clamp<int64_t>(jsonInt(record, "gop", 120), 1, 10000));
     job.overrides.queueDepth = static_cast<uint32_t>(
@@ -575,8 +575,13 @@ bool parseJob(std::string const& text, Job& job, std::string& error) {
     if (!outputDirectory.empty()) job.overrides.outputDirectory = outputDirectory;
     auto ffmpegPath = jsonString(record, "ffmpegPath", "");
     if (!ffmpegPath.empty()) job.overrides.ffmpegPath = ffmpegPath;
-    auto device = jsonString(record, "device", "");
-    if (!device.empty()) job.overrides.device = device;
+    auto amfDir = jsonString(record, "amfDir", "");
+    if (!amfDir.empty()) job.overrides.amfDir = amfDir;
+    if (record.isObject() && record.contains("device")) {
+        error = "record.device is no longer supported: encoding uses the "
+                "bundled AMF ffmpeg, not a VAAPI render node";
+        return false;
+    }
     auto bufferLocation = jsonString(record, "bufferLocation", "");
     if (!bufferLocation.empty()) job.overrides.bufferLocation = bufferLocation;
     auto port = jsonInt(record, "ipcPort", 0);

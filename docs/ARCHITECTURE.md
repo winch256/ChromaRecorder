@@ -21,9 +21,10 @@ covers the runtime process/data-flow design.
 │  │   ← fresh Ack (new planned path)  │◄─────────┤ restart ffmpeg, keep session open    │  │
 │  │ stop → final markers (both sockets)────────►│ drain PCM, wait ffmpeg, mux FLAC      │  │
 │  │ ← FinalStatus / error notice      │◄─────────┤ publish MP4, send status            │  │
-│  └───────────────────────────────────┘          │ -c:v av1_vaapi -rc_mode CQP          │  │
-│                                                 │ -global_quality Q -g GOP             │  │
-│                                                 │ -compression_level L                 │  │
+│  └───────────────────────────────────┘          │ -c:v av1_amf -rc qvbr (bundled ffmpeg) │  │
+│                                                 │ -qvbr_quality_level Q -g GOP           │  │
+│                                                 │ -quality P -caq (aq_mode)             │  │
+│                                                 │ -preanalysis 1 -motion-boost           │  │
 │                                                 │ -c:a flac (lossless)                 │  │
 │                                                 └──────────────────────────────────────┘  │
 │  /dev/dri/renderD128 (amdgpu, RDNA3)  ← both processes can access it                      │
@@ -34,7 +35,7 @@ covers the runtime process/data-flow design.
 
 * Geode mods are Windows DLLs; they cannot `fork()`, `exec()`, or call libva directly. Wine's `start /unix` bridges to a native ELF. The mod writes a per-session bootstrap script under the sandbox `/tmp` (`Z:\\tmp` from Wine) so helper/output paths with spaces and shell metacharacters survive the launch; the `start /unix` command line itself stays space-free.
 * The helper is bundled under `resources` in the `.geode` and is the only copy the mod uses. It is resolved as `Mod::getResourcesDir() / "chromarecorder-helper"`, converted to a sandbox path, verified to be a regular file before launch (a missing bundled helper fails the start with reinstall advice), and `chmod 0755` is applied in the launch script before exec; a chmod failure is reported as the launch error with no fallback attempt. Path settings are Linux sandbox paths; `Z:\\` and `C:\\` inputs are converted by `sandbox_path` before they reach the helper. The temporary buffer directory is argv-only (`--temp-dir`: `/dev/shm` by default, or `<output-dir>/.chromarecorder-tmp` in Storage mode), so it does not change the v13 wire protocol.
-* The encoder stays native so it can use the sandbox's ffmpeg and `/dev/dri` without Wine/libva interop.
+* The encoder stays native so it can use the bundled AMF ffmpeg (inside the `.geode`, with `libamfrt64.so.1`/`libamdenc64.so` beside it) and the sandbox's Vulkan-visible AMD GPU/`/dev/dri` without Wine interop. Bottles' own ffmpeg/VA-API stack is never used.
 * Everything runs **inside** the same Flatpak sandbox, so no host process or extra permission is involved. The Windows mod never opens Unix paths itself; the ack carries the planned path and `FinalStatus` reports the path actually written to storage.
 
 ## Mod session lifecycle
@@ -177,27 +178,33 @@ Frame emission uses simulation time, not wall time: `m_totalTime` accumulates th
 
 ## Direct encoding settings
 
-The settings menu passes these values to the helper in the v13 handshake and on the command line:
+The settings menu passes these values to the helper in the v14 handshake and on the command line:
 
-| Setting | ffmpeg/VAAPI option | Default | Range/values |
+| Setting | ffmpeg/AMF option | Default | Range/values |
 |---|---|---:|---|
-| CQP Quality | `-global_quality` | 110 | 1-255; lower is higher quality |
-| Encoder Preset | `-compression_level` (packed) | Balance | Speed, Balance, Quality, High Quality |
-| Pre-Encode | `-compression_level` (packed) | On | Off, On |
-| VBAQ | `-compression_level` (packed) | On | Off, On |
+| QVBR Quality Level | `-qvbr_quality_level` | 23 | 1-51; higher is higher quality |
+| Encoder Preset | `-quality` | Balance | Speed (`speed`), Balance (`balanced`), Quality (`quality`), High Quality (`high_quality`) |
+| Pre-Analysis | `-preanalysis 1` (always on; AMF requires it for QVBR) | On | fixed |
+| CAQ | `-aq_mode` (`caq`/`none`) | On | Off, On |
+| High Motion Quality Boost | `-high_motion_quality_boost_enable` | On | Off, On |
 | Keyframe Interval | `-g` | 120 frames (2 s at 60 fps) | 0.5-10 seconds, converted by Output FPS |
-| Record Game Audio | v13 handshake rate/channels + audio socket, `-c:a flac -sample_fmt s32` | On | stereo PCM from FMOD master mix |
+| Record Game Audio | v14 handshake rate/channels + audio socket, `-c:a flac -sample_fmt s32` | On | stereo PCM from FMOD master mix |
 
-Preset, Pre-Encode, and VBAQ are serialized as semantic handshake fields and
-packed by the helper into the single `-compression_level` value according to
-`docs/COMPRESSION_LEVEL_FORMULA.txt`. The default Balance/on/on combination maps
-to `1` (equivalent to `27`), the AMD-recommended value. The UI restricts the
-preset to 0-3 and the flags to booleans; the helper passes malformed values
-through without range rejection.
+Preset, CAQ, and High Motion Quality Boost are serialized as semantic
+handshake fields and mapped by the helper to the AMF `-quality`, `-aq_mode`,
+and `-high_motion_quality_boost_enable` options. The former v13 `preEncode`
+byte is now a fixed-zero reserved byte; `-preencode` is not passed because the
+AMF runtime reports it incompatible with QVBR. Rate control is always QVBR
+(`-rc qvbr -qvbr_quality_level`) with `-preanalysis 1`: AMF refuses to
+initialize QVBR with pre-analysis off. The UI restricts the preset to 0-3 and
+the flags to booleans; the helper passes malformed values through without
+range rejection. The helper prepends the AMF runtime directory to
+`LD_LIBRARY_PATH` for the ffmpeg child
+only, so FFmpeg's `dlopen("libamfrt64.so.1")` finds the bundled runtime.
 
 Async depth, B-frame depth, and tile layout are not configurable and are not passed to ffmpeg; the helper leaves those options unset so ffmpeg chooses its defaults.
 
-Rate control stays fixed at CQP. `0` is not exposed for `-global_quality` because ffmpeg treats it as unset. `-low_power` is deliberately excluded: Mesa reports no usable AV1 entrypoint for it on RDNA3 here. Other AV1 VAAPI options are intentionally not in the UI because they are low-level, ineffective in CQP, or need a different rate-control design.
+Rate control is fixed at QVBR. Other AMF AV1 options (usage, latency, alignment, the `pa_*` pre-analysis tunables) are intentionally not in the UI because they are low-level or need a different rate-control design. `av1_amf` accepts the NV12 system frames directly, so there is no `hwupload` filter, and AMF on Linux initializes through Vulkan, so the sandbox needs a visible AMD Vulkan ICD in addition to `/dev/dri`.
 
 ## Failure handling
 

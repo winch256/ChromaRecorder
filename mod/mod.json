@@ -1,5 +1,5 @@
 {
-  "geode": "6.1.0",
+  "geode": "6.2.0",
   "gd": {
     "win": "2.2091"
   },
@@ -7,8 +7,11 @@
   "name": "ChromaRecorder",
   "version": "v1.0.2",
   "developer": "FonPhone",
-  "description": "Records Geometry Dash under Wine/Bottles on Linux with a native AV1 VAAPI helper and optional FMOD audio capture.",
-  "tags": ["utility", "offline"],
+  "description": "Records Geometry Dash under Wine/Bottles on Linux with a native AV1 AMF helper and optional FMOD audio capture.",
+  "tags": [
+    "utility",
+    "offline"
+  ],
   "links": {
     "source": "https://github.com/winch256/ChromaRecorder"
   },
@@ -18,7 +21,10 @@
   },
   "resources": {
     "files": [
-      "resources/chromarecorder-helper"
+      "resources/chromarecorder-helper",
+      "resources/chromarecorder-ffmpeg",
+      "resources/libamfrt64.so.1",
+      "resources/libamdenc64.so"
     ]
   },
   "settings": {
@@ -108,13 +114,13 @@
       "type": "title",
       "name": "AV1 Encoding"
     },
-    "global-quality": {
+    "qvbr-quality-level": {
       "type": "int",
-      "name": "CQP Quality (-global_quality)",
-      "description": "Constant-quality level 1-255 (default 110). Lower means better quality and larger files.",
-      "default": 110,
+      "name": "QVBR Quality Level",
+      "description": "AMF QVBR quality level 1-51 (default 23). Higher means better quality and larger files. Rate control is always QVBR with Pre-Analysis on.",
+      "default": 23,
       "min": 1,
-      "max": 255,
+      "max": 51,
       "control": {
         "slider": true
       }
@@ -124,18 +130,23 @@
       "name": "Encoder Preset",
       "description": "Encoder speed/quality tradeoff",
       "default": "Balance",
-      "one-of": ["Speed", "Balance", "Quality", "High Quality"]
+      "one-of": [
+        "Speed",
+        "Balance",
+        "Quality",
+        "High Quality"
+      ]
     },
-    "pre-encode": {
+    "caq": {
       "type": "bool",
-      "name": "Pre-Encode",
-      "description": "Enables the driver pre-encode pass.",
+      "name": "CAQ (Content Adaptive Quantization)",
+      "description": "Enables content adaptive quantization (-aq_mode caq).",
       "default": true
     },
-    "vbaq": {
+    "motion-quality-boost": {
       "type": "bool",
-      "name": "VBAQ (Adaptive Quantization)",
-      "description": "Enables variance-based adaptive quantization.",
+      "name": "High Motion Quality Boost",
+      "description": "Improves quality in high-motion scenes at some encoder speed cost (-high_motion_quality_boost_enable).",
       "default": true
     },
     "keyframe-seconds": {
@@ -158,7 +169,10 @@
       "name": "Temporary Buffer Location",
       "description": "Where temporary video/audio files are stored before the finished recording is published. RAM is fast but limited by /dev/shm; Storage removes that limit by using a hidden .chromarecorder-tmp folder beside the output and publishes with an instant same-filesystem move.",
       "default": "RAM",
-      "one-of": ["RAM", "Storage"]
+      "one-of": [
+        "RAM",
+        "Storage"
+      ]
     },
     "helper-title": {
       "type": "title",
@@ -171,18 +185,6 @@
       "default": 27183,
       "min": 1024,
       "max": 65535
-    },
-    "ffmpeg-path": {
-      "type": "string",
-      "name": "ffmpeg Path (in sandbox)",
-      "description": "Linux path to ffmpeg inside the Bottles/Wine sandbox. Windows-style Z:\\ or C:\\ paths are converted automatically, and spaces are supported. Change this only if ffmpeg is installed somewhere else in the sandbox.",
-      "default": "/usr/bin/ffmpeg"
-    },
-    "vaapi-device": {
-      "type": "string",
-      "name": "VAAPI Render Node",
-      "description": "Linux VAAPI render node inside the Bottles/Wine sandbox, usually /dev/dri/renderD128. Change this only if your GPU exposes a different render node.",
-      "default": "/dev/dri/renderD128"
     },
     "output-directory": {
       "type": "folder",

@@ -1,4 +1,7 @@
-FROM ghcr.io/geode-sdk/geode:windows
+# Pinned to the SDK version in mod.json ("geode"). The floating :windows tag
+# tracks the latest SDK, which hard-fails CMake configure on a major.minor
+# mismatch with mod.json, so bump both together.
+FROM ghcr.io/geode-sdk/geode:windows-6.2.0
 
 # Local reproducibility wrapper around the official Geode cross-compile image.
 # Already contains: clang/lld, CMake 4.x, Ninja, Geode CLI 4.x, Win64 toolchain.

@@ -54,7 +54,9 @@ struct RecordingStateChangedEvent
 struct RecorderSettings : StreamSettings {
     std::string helperPath;
     std::string ffmpegPath;
-    std::string device;
+    /// Directory holding the bundled AMF runtime libraries
+    /// (libamfrt64.so.1 / libamdenc64.so) next to `ffmpegPath`.
+    std::string amfDir;
     /// Directory for the helper's temporary video/PCM/mux files. "/dev/shm"
     /// for RAM mode, or a storage folder when Storage buffering is selected.
     std::string tempDir;

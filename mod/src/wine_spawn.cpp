@@ -95,10 +95,20 @@ LaunchOutcome launchWithHelper(
     script << "rm -f -- " << shellQuote(unixScript) << ' '
            << shellQuote(unixStatus) << "\n";
     script << "helper=" << shellQuote(helperPath) << "\n";
+    script << "ffmpeg=" << shellQuote(info.ffmpegPath) << "\n";
     script << "if ! chmod 0755 -- \"$helper\" 2>/dev/null; then\n";
     script << "    printf 'chmod 0755 failed for %s\\n' \"$helper\" > "
            << shellQuote(unixStatus) << "\n";
     script << "    exit 126\n";
+    script << "fi\n";
+    script << "if [ -n \"$ffmpeg\" ]; then\n";
+    // Best-effort chmod: the bundled copy arrives without the exec bit, but a
+    // path that is already executable (e.g. a root-owned test override) must
+    // not fail the launch when chmod is denied. Only a non-executable file
+    // after the attempt is fatal.
+    script << "    chmod 0755 -- \"$ffmpeg\" 2>/dev/null\n";
+    script << "    [ -x \"$ffmpeg\" ] || { printf 'ffmpeg is not executable: %s\\n' \"$ffmpeg\" > "
+           << shellQuote(unixStatus) << "; exit 126; }\n";
     script << "fi\n";
     script << "printf 'ok\\n' > " << shellQuote(unixStatus) << "\n";
     script << "exec \"$helper\"";
@@ -109,16 +119,16 @@ LaunchOutcome launchWithHelper(
     appendArg(script, "--height", static_cast<uint64_t>(info.height));
     appendArg(script, "--fps", static_cast<uint64_t>(info.fps));
     appendArg(script, "--codec", static_cast<uint64_t>(info.codec));
-    appendArg(script, "--global-quality", static_cast<uint64_t>(info.quality));
+    appendArg(script, "--quality", static_cast<uint64_t>(info.quality));
     appendArg(script, "--gop", static_cast<uint64_t>(info.gop));
     appendArg(script, "--preset", static_cast<uint64_t>(info.preset));
-    appendArg(script, "--pre-encode", static_cast<uint64_t>(info.preEncode ? 1 : 0));
-    appendArg(script, "--vbaq", static_cast<uint64_t>(info.vbaq ? 1 : 0));
+    appendArg(script, "--caq", static_cast<uint64_t>(info.caq ? 1 : 0));
+    appendArg(script, "--motion-quality-boost", static_cast<uint64_t>(info.motionQualityBoost ? 1 : 0));
     appendArg(script, "--output", info.output);
     if (!info.tempDir.empty()) appendArg(script, "--temp-dir", info.tempDir);
     if (!info.diagnosticsDir.empty()) appendArg(script, "--diagnostics-dir", info.diagnosticsDir);
     appendArg(script, "--ffmpeg", info.ffmpegPath);
-    appendArg(script, "--device", info.device);
+    if (!info.amfDir.empty()) appendArg(script, "--amf-dir", info.amfDir);
     if (!info.sessionLog.empty()) appendArg(script, "--log", info.sessionLog);
     if (info.debugTiming) script << " --debug-timing";
     script << '\n';

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Improvements
+
+* **Geode 6.2:** the mod now targets Geode 6.2.0 (`"geode"` in `mod/mod.json`, with the build image pinned to `ghcr.io/geode-sdk/geode:windows-6.2.0`). A Geode 6.1 loader will refuse to load this build; update the loader first.
+* **QVBR-only encoding with always-on Pre-Analysis (protocol v14):** rate control is now AMF QVBR (`-rc qvbr -qvbr_quality_level`, 1-51, default 23) instead of CQP (`-qp_i`/`-qp_p`/`-qp_b`); `-preanalysis 1` is always passed because AMF refuses to initialize QVBR without it. The incompatible Pre-Encode setting was removed. Helper `--quality` now takes 1-51. The VBAQ setting became **CAQ** (same `-aq_mode caq`/`none` mapping), and **High Motion Quality Boost** (`-high_motion_quality_boost_enable`) toggles were added. `kVersion` bumped 13 → 14 (handshake stays 52 bytes; the former Pre-Encode byte is now reserved/fixed-zero, and a former reserved byte carries `motionQualityBoost`).
+* **Bundled AMF ffmpeg instead of Bottles VA-API:** encoding now uses an `av1_amf` ffmpeg bundled inside the `.geode` together with the AMD AMF runtime libraries (`libamfrt64.so.1`, `libamdenc64.so`), built by `container/build-ffmpeg.sh`. Bottles' own ffmpeg and VA-API (`av1_vaapi`, `-vaapi_device`, `-global_quality`, `-compression_level`, and the `ffmpeg-path`/`vaapi-device` settings) are no longer used. Encoder controls map to AMF options (see the QVBR entry above). AMF on Linux initializes through Vulkan, so the Bottles sandbox still needs a visible AMD GPU/Vulkan ICD. The helper now passes `--quality`/`--amf-dir` (no `--device`/`--global-quality`).
+
 ## v1.0.2
 
 ### Fixes

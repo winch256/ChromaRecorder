@@ -2,6 +2,9 @@
 mod/build-win/
 mod/build-async-ipc-test/
 mod/resources/chromarecorder-helper
+mod/resources/chromarecorder-ffmpeg
+mod/resources/libamfrt64.so.1
+mod/resources/libamdenc64.so
 helper/bin/
 *.geode
 *.dll

@@ -12,7 +12,7 @@
 namespace chroma_recorder::protocol {
 
 constexpr uint32_t kMagic = 0x57415231;        // "WAR1"
-constexpr uint32_t kVersion = 13;              // v13: add encoder preset/pre-encode/VBAQ (see docs/PROTOCOL.md)
+constexpr uint32_t kVersion = 14;              // v14: QVBR quality level, caq, motion-quality boost (see docs/PROTOCOL.md)
 constexpr uint8_t kAckAccepted = 1;
 constexpr uint8_t kAckRejected = 0;
 constexpr uint32_t kFinalFrameIndex = 0xFFFFFFFFu;
@@ -23,7 +23,8 @@ constexpr uint32_t kStatusMagic = 0x57415354;  // "WAST"
 // Video and audio use separate TCP streams so a slow ffmpeg pipe can never
 // starve PCM delivery. Zero-size video messages with the special indices below
 // remain the discard/final controls. NV12 is the only pixel format on the wire
-// and AV1 (av1_vaapi) is the only encoder, so neither is negotiated here.
+// and AV1 (av1_amf, bundled ffmpeg) is the only encoder, so neither is
+// negotiated here.
 enum class AudioMessageType : uint32_t {
     Pcm = 0,    // interleaved IEEE float32 little-endian PCM
     Reset = 1,  // discard buffered PCM and start a new attempt generation
@@ -46,14 +47,15 @@ struct Handshake {
     uint32_t width = 0;
     uint32_t height = 0;
     uint32_t fps = 0;
-    uint32_t quality = 110;       // -global_quality (CQP), 1-255
+    uint32_t quality = 23;        // AMF QVBR quality level (-qvbr_quality_level), 1-51
     uint32_t gop = 120;           // -g, derived from output FPS + keyframe seconds
     uint32_t audioSampleRate = 0; // 0 disables audio; otherwise PCM sample rate
     uint32_t audioChannels = 0;   // 2 when audio is enabled
     uint32_t preset = static_cast<uint32_t>(EncoderPreset::Balance);
-    uint8_t preEncode = 1;        // 0/1
-    uint8_t vbaq = 1;             // 0/1
-    uint8_t reserved[2] = {};
+    uint8_t reservedPreEncode = 0; // reserved, fixed zero for wire-layout compatibility
+    uint8_t caq = 1;              // 0/1; content adaptive quantization (-aq_mode caq/none)
+    uint8_t motionQualityBoost = 1; // 0/1; -high_motion_quality_boost_enable
+    uint8_t reserved[1] = {};
 };
 static_assert(sizeof(Handshake) == 52, "Handshake must be exactly 52 bytes");
 

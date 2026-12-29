@@ -258,9 +258,9 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
         ? std::clamp<uint32_t>(*overrides.fps, 1, 120)
         : fps;
     settings.codec = 2; // AV1; argv-only (not a wire field)
-    auto quality = static_cast<uint32_t>(std::clamp<int64_t>(intSetting("global-quality"), 1, 255));
+    auto quality = static_cast<uint32_t>(std::clamp<int64_t>(intSetting("qvbr-quality-level"), 1, 51));
     settings.quality = overrides.quality
-        ? std::clamp<uint32_t>(*overrides.quality, 1, 255)
+        ? std::clamp<uint32_t>(*overrides.quality, 1, 51)
         : quality;
     settings.preset = std::clamp<uint32_t>(
         overrides.preset.value_or(
@@ -269,8 +269,9 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
         static_cast<uint32_t>(protocol::EncoderPreset::Speed),
         static_cast<uint32_t>(protocol::EncoderPreset::HighQuality)
     );
-    settings.preEncode = overrides.preEncode.value_or(boolSetting("pre-encode"));
-    settings.vbaq = overrides.vbaq.value_or(boolSetting("vbaq"));
+    settings.caq = overrides.caq.value_or(boolSetting("caq"));
+    settings.motionQualityBoost =
+        overrides.motionQualityBoost.value_or(boolSetting("motion-quality-boost"));
     // Users choose seconds; the wire protocol carries frames for ffmpeg -g.
     auto keyframeSeconds = std::clamp(
         overrides.keyframeSeconds.value_or(doubleSetting("keyframe-seconds")), 0.5, 10.0
@@ -336,18 +337,24 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
         recordPathError("Helper path", converted.unwrapErr());
     }
 
-    auto ffmpegRaw = overrides.ffmpegPath.value_or(stringSetting("ffmpeg-path"));
-    if (auto converted = toSandboxPath(ffmpegRaw); converted.isOk()) {
+    // Bundled AMF ffmpeg: the only supported copy is the one bundled in the
+    // .geode next to the helper (av1_amf build). A playtest override may
+    // point at another av1_amf-capable build for testing.
+    auto ffmpegResource = overrides.ffmpegPath.has_value()
+        ? *overrides.ffmpegPath
+        : (Mod::get()->getResourcesDir() / "chromarecorder-ffmpeg").string();
+    if (auto converted = toSandboxPath(ffmpegResource); converted.isOk()) {
         settings.ffmpegPath = converted.unwrap();
     } else {
         recordPathError("ffmpeg path", converted.unwrapErr());
     }
-
-    auto deviceRaw = overrides.device.value_or(stringSetting("vaapi-device"));
-    if (auto converted = toSandboxPath(deviceRaw); converted.isOk()) {
-        settings.device = converted.unwrap();
+    auto amfDirRaw = overrides.amfDir.value_or(
+        Mod::get()->getResourcesDir().string()
+    );
+    if (auto converted = toSandboxPath(amfDirRaw); converted.isOk()) {
+        settings.amfDir = converted.unwrap();
     } else {
-        recordPathError("VAAPI device", converted.unwrapErr());
+        recordPathError("AMF runtime directory", converted.unwrapErr());
     }
     settings.sessionLog = overrides.sessionLog.value_or("");
     auto diagnosticsDir = Mod::get()->getSaveDir() / "diagnostics";

@@ -4,9 +4,9 @@
 // https://www.eclipse.org/legal/epl-2.0/
 // SPDX-License-Identifier: EPL-2.0
 
-// Native VAAPI encoder helper for ChromaRecorder.
-// Receives framed NV12 frames over loopback TCP and pipes them into ffmpeg.
-// AV1 VAAPI is the only encoder exposed; quality is CQP via -global_quality.
+// Native AMF encoder helper for ChromaRecorder.
+// Receives framed NV12 frames over loopback TCP and pipes them into the
+// bundled ffmpeg, which encodes AV1 with AMD's AMF runtime (av1_amf).
 
 #include "../../shared/protocol.hpp"
 
@@ -73,17 +73,22 @@ struct Options {
     uint32_t height = 0;
     uint32_t fps = 60;
     uint32_t codec = 2; // AV1; argv-only (not a wire field)
-    uint32_t quality = 110;      // -global_quality
+    uint32_t quality = 23;       // AMF QVBR quality level, 1-51
     uint32_t gop = 120;          // -g
     uint32_t preset = static_cast<uint32_t>(EncoderPreset::Balance);
-    bool preEncode = true;
-    bool vbaq = true;
+    bool caq = true;
+    bool motionQualityBoost = true;
     std::string output;
     std::string tempDir = "/dev/shm";
     std::string diagnosticsDir;
     std::string log;
-    std::string ffmpeg = "/usr/bin/ffmpeg";
-    std::string device = "/dev/dri/renderD128";
+    // Bundled ffmpeg (av1_amf build) inside the .geode resources. There is
+    // deliberately no /usr/bin fallback: the mod only uses the bundled copy.
+    std::string ffmpeg;
+    // Directory holding libamfrt64.so.1/libamdenc64.so. Prepended to
+    // LD_LIBRARY_PATH for the ffmpeg child only; empty means ffmpeg's own
+    // directory derived below (mod passes its resources directory).
+    std::string amfDir;
     bool debugTiming = false;
     int watchdogSeconds = 30; // post-connection quiet-period abort; 0 disables
     bool testFailRestart = false; // test-only fault injection for the reset path
@@ -149,18 +154,6 @@ std::string errorMessage(const std::string& what) {
     return what + ": " + std::strerror(errno);
 }
 
-int compressionLevel(const Handshake& handshake) {
-    const bool preEncode = handshake.preEncode != 0;
-    const bool vbaq = handshake.vbaq != 0;
-    if (handshake.preset == static_cast<uint32_t>(EncoderPreset::Speed) && !preEncode && !vbaq) {
-        return 0;
-    }
-    if (handshake.preset == static_cast<uint32_t>(EncoderPreset::Balance) && preEncode && vbaq) {
-        return 1; // equivalent to 27 on this driver
-    }
-    return 1 + 2 * static_cast<int>(handshake.preset) + (preEncode ? 8 : 0) + (vbaq ? 16 : 0);
-}
-
 std::string presetName(uint32_t preset) {
     switch (static_cast<EncoderPreset>(preset)) {
         case EncoderPreset::Speed: return "Speed";
@@ -173,6 +166,34 @@ std::string presetName(uint32_t preset) {
 
 std::string onOff(bool enabled) {
     return enabled ? "on" : "off";
+}
+
+/// Maps the semantic preset to ffmpeg av1_amf's -quality value.
+std::string amfQualityPreset(uint32_t preset) {
+    switch (static_cast<EncoderPreset>(preset)) {
+        case EncoderPreset::Speed: return "speed";
+        case EncoderPreset::Balance: return "balanced";
+        case EncoderPreset::Quality: return "quality";
+        case EncoderPreset::HighQuality: return "high_quality";
+    }
+    return "balanced";
+}
+
+/// Sets LD_LIBRARY_PATH for an ffmpeg child so FFmpeg's dlopen of
+/// libamfrt64.so.1 (and AMF's own load of libamdenc64.so next to it) finds
+/// the bundled runtime. Falls back to the ffmpeg binary's directory when
+/// --amf-dir was not given. Must be called in the forked child only.
+void prependAmfDirToLibraryPath(const Options& opt) {
+    std::string dir = opt.amfDir;
+    if (dir.empty()) {
+        const auto slash = opt.ffmpeg.find_last_of('/');
+        if (slash != std::string::npos && slash > 0) dir = opt.ffmpeg.substr(0, slash);
+    }
+    if (dir.empty()) return;
+    const char* existing = ::getenv("LD_LIBRARY_PATH");
+    std::string value = dir;
+    if (existing && *existing) value += ":" + std::string(existing);
+    ::setenv("LD_LIBRARY_PATH", value.c_str(), 1);
 }
 
 bool parseUnsignedOption(char const* text, uint64_t minValue, uint64_t maxValue,
@@ -231,10 +252,10 @@ bool parseArgs(int argc, char** argv, Options& out) {
             uint64_t value = 0;
             if (!parseUnsignedOption(argv[i], 2, 2, value)) return false;
             out.codec = static_cast<uint32_t>(value);
-        } else if (key == "--global-quality") {
+        } else if (key == "--quality") {
             if (!next(i)) return false;
             uint64_t value = 0;
-            if (!parseUnsignedOption(argv[i], 1, 255, value)) return false;
+            if (!parseUnsignedOption(argv[i], 1, 51, value)) return false;
             out.quality = static_cast<uint32_t>(value);
         } else if (key == "--gop") {
             if (!next(i)) return false;
@@ -246,16 +267,16 @@ bool parseArgs(int argc, char** argv, Options& out) {
             uint64_t value = 0;
             if (!parseUnsignedOption(argv[i], 0, 3, value)) return false;
             out.preset = static_cast<uint32_t>(value);
-        } else if (key == "--pre-encode") {
+        } else if (key == "--caq") {
             if (!next(i)) return false;
             uint64_t value = 0;
             if (!parseUnsignedOption(argv[i], 0, 1, value)) return false;
-            out.preEncode = value != 0;
-        } else if (key == "--vbaq") {
+            out.caq = value != 0;
+        } else if (key == "--motion-quality-boost") {
             if (!next(i)) return false;
             uint64_t value = 0;
             if (!parseUnsignedOption(argv[i], 0, 1, value)) return false;
-            out.vbaq = value != 0;
+            out.motionQualityBoost = value != 0;
         } else if (key == "--output") {
             if (!next(i)) return false;
             out.output = argv[i];
@@ -271,9 +292,9 @@ bool parseArgs(int argc, char** argv, Options& out) {
         } else if (key == "--ffmpeg") {
             if (!next(i)) return false;
             out.ffmpeg = argv[i];
-        } else if (key == "--device") {
+        } else if (key == "--amf-dir") {
             if (!next(i)) return false;
-            out.device = argv[i];
+            out.amfDir = argv[i];
         } else if (key == "--debug-timing") {
             out.debugTiming = true;
         } else if (key == "--watchdog-seconds") {
@@ -286,17 +307,17 @@ bool parseArgs(int argc, char** argv, Options& out) {
         } else if (key == "--help") {
             std::fprintf(stderr,
                 "usage: chromarecorder-helper --port N --audio-port N --token N "
-                "--width N --height N --fps N --global-quality N --gop N --output PATH "
-                "[--preset N] [--pre-encode 0|1] [--vbaq 0|1] "
-                "[--temp-dir DIR] [--diagnostics-dir DIR] [--codec N] [--ffmpeg PATH] [--device PATH] "
+                "--width N --height N --fps N --quality N --gop N --output PATH "
+                "[--preset N] [--caq 0|1] [--motion-quality-boost 0|1] "
+                "[--temp-dir DIR] [--diagnostics-dir DIR] [--codec N] [--ffmpeg PATH] [--amf-dir DIR] "
                 "[--debug-timing] [--watchdog-seconds N] [--log PATH]\n"
                 "  temp-dir:       temporary buffer directory; default /dev/shm\n"
                 "  diagnostics-dir: persistent directory for failure status and ffmpeg logs\n"
-                "  global-quality: 1-255 CQP value, default 110\n"
+                "  quality:        1-51 AMF QVBR quality level, default 23\n"
                 "  gop:            1-10000 keyframe interval in frames\n"
                 "  preset:         0 Speed, 1 Balance, 2 Quality, 3 High Quality; default 1\n"
-                "  pre-encode:     enable driver pre-encode pass; default 1\n"
-                "  vbaq:           enable variance-based adaptive quantization; default 1\n"
+                "  caq:            content adaptive quantization; default 1\n"
+                "  motion boost:   high motion quality boost; default 1\n"
                 "  watchdog:       quiet-period abort in seconds; 0 disables\n"
                 "  audio:          f32le rate/channels arrive in the video handshake\n");
             std::exit(0);
@@ -307,7 +328,7 @@ bool parseArgs(int argc, char** argv, Options& out) {
     }
 
     if (out.codec != 2) return false; // AV1 is the only encoder
-    if (out.quality == 0 || out.quality > 255) return false;
+    if (out.quality == 0 || out.quality > 51) return false;
     if (out.gop == 0 || out.gop > 10000) return false;
     if (out.preset > static_cast<uint32_t>(EncoderPreset::HighQuality)) return false;
     if (out.output.size() >= sizeof(Ack{}.path)) return false;
@@ -317,7 +338,7 @@ bool parseArgs(int argc, char** argv, Options& out) {
     return out.port != 0 && out.audioPort != 0 && out.audioPort != out.port &&
            out.token != 0 && out.width != 0 && out.height != 0 &&
            out.width % 2 == 0 && out.height % 2 == 0 &&
-           out.fps != 0 && !out.output.empty();
+           out.fps != 0 && !out.output.empty() && !out.ffmpeg.empty();
 }
 
 bool readExact(int fd, void* buffer, size_t length) {
@@ -938,24 +959,32 @@ bool startEncoder(const Options& opt, const Handshake& handshake,
         const std::string dimensions = std::to_string(handshake.width) + "x" +
                                        std::to_string(handshake.height);
         const std::string gop = std::to_string(handshake.gop);
-        const std::string filter = "hwupload";
+        // Point the bundled AMF runtime at this child only (see
+        // prependAmfDirToLibraryPath). NV12 system frames are accepted by
+        // av1_amf directly; there is no hwupload-style filter.
+        prependAmfDirToLibraryPath(opt);
 
+        const std::string quality = std::to_string(handshake.quality);
         std::vector<std::string> args = {
             opt.ffmpeg,
             "-hide_banner",
             "-loglevel", "warning",
-            "-vaapi_device", opt.device,
             "-f", "rawvideo",
             "-pixel_format", "nv12",
             "-video_size", dimensions,
             "-framerate", std::to_string(handshake.fps),
             "-i", "pipe:0",
-            "-vf", filter,
-            "-c:v", "av1_vaapi",
-            "-rc_mode", "CQP",
-            "-global_quality", std::to_string(handshake.quality),
+            "-c:v", "av1_amf",
+            // QVBR is the only rate control. AMF requires Pre-Analysis for
+            // QVBR (it refuses to init with it off), so -preanalysis is always
+            // on and -preencode is never passed.
+            "-rc", "qvbr",
+            "-qvbr_quality_level", quality,
+            "-preanalysis", "1",
             "-g", gop,
-            "-compression_level", std::to_string(compressionLevel(handshake)),
+            "-quality", amfQualityPreset(handshake.preset),
+            "-aq_mode", handshake.caq ? "caq" : "none",
+            "-high_motion_quality_boost_enable", handshake.motionQualityBoost ? "1" : "0",
         };
         args.push_back("-an");
         // No +faststart here: this is an intermediate file that muxAudio reads
@@ -1050,6 +1079,7 @@ int muxAudio(const Options& opt, const Handshake& handshake,
             ::dup2(devNull, STDIN_FILENO);
             ::close(devNull);
         }
+        prependAmfDirToLibraryPath(opt);
         int logFd = ::open(logPath.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);
         if (logFd >= 0) {
             ::dup2(logFd, STDERR_FILENO);
@@ -1361,7 +1391,7 @@ int run(const Options& opt) {
         handshake.magic != kMagic || handshake.version != kVersion ||
         handshake.token != opt.token || handshake.width == 0 || handshake.height == 0 ||
         handshake.width % 2 != 0 || handshake.height % 2 != 0 || handshake.fps == 0 ||
-        handshake.quality == 0 || handshake.quality > 255 ||
+        handshake.quality == 0 || handshake.quality > 51 ||
         handshake.gop == 0 || handshake.gop > 10000 ||
         (handshake.audioSampleRate == 0
              ? handshake.audioChannels != 0
@@ -1476,12 +1506,12 @@ int run(const Options& opt) {
     const std::string pixelFormat = "nv12";
     logLine("info", "streaming " + std::to_string(handshake.width) + "x" +
                         std::to_string(handshake.height) + "@" + std::to_string(handshake.fps) +
-                        " as " + pixelFormat + " av1_vaapi (CQP " + std::to_string(handshake.quality) +
+                        " as " + pixelFormat + " av1_amf (QVBR level " + std::to_string(handshake.quality) +
                         ", gop " + std::to_string(handshake.gop) +
                         ", preset " + presetName(handshake.preset) +
-                        ", pre-encode " + onOff(handshake.preEncode != 0) +
-                        ", vbaq " + onOff(handshake.vbaq != 0) +
-                        ", compression_level " + std::to_string(compressionLevel(handshake)) +
+                        ", pre-analysis on" +
+                        ", caq " + onOff(handshake.caq != 0) +
+                        ", motion boost " + onOff(handshake.motionQualityBoost != 0) +
                         ", audio " + audioInfo + ")");
 
     if (!startEncoder(opt, handshake, session.buffers.video, session.buffers.log, session.encoder)) {

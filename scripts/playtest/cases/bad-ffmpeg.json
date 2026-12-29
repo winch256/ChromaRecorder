@@ -1,6 +1,8 @@
 {
-  "id": "bad-device",
-  "level": { "embedded": "auto_flat" },
+  "id": "bad-ffmpeg",
+  "level": {
+    "embedded": "auto_flat"
+  },
   "record": {
     "audio": false,
     "fps": 60,
@@ -8,16 +10,22 @@
     "gop": 120,
     "queueDepth": 3,
     "forceTps": true,
-    "device": "/dev/dri/chromarecorder-playtest-missing",
     "endscreenSeconds": 1.0,
-    "autoStopOnMusic": false
+    "autoStopOnMusic": false,
+    "ffmpegPath": "/usr/bin/false"
   },
   "actions": [],
-  "end": { "mode": "stopAfterSeconds", "seconds": 1.5 },
+  "end": {
+    "mode": "stopAfterSeconds",
+    "seconds": 1.5
+  },
   "timeoutSeconds": 120,
   "_verify": {
     "ok": false,
-    "outcome": ["error", "failed"],
+    "outcome": [
+      "error",
+      "failed"
+    ],
     "audio": false,
     "fps": 60,
     "artifacts": "error",
@@ -27,6 +35,8 @@
     "requireCompletedLevel": false,
     "requireHelperFinished": true,
     "requireHelperAbort": false,
-    "helperLogMarkers": ["outcome=encoder error"]
+    "helperLogMarkers": [
+      "outcome=encoder error"
+    ]
   }
 }

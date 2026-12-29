@@ -113,8 +113,9 @@ arc::Future<arc::Result<>> AsyncIpc::connect(StreamSettings const& settings,
     handshake.quality = settings.quality;
     handshake.gop = settings.gop;
     handshake.preset = settings.preset;
-    handshake.preEncode = settings.preEncode ? 1 : 0;
-    handshake.vbaq = settings.vbaq ? 1 : 0;
+    handshake.reservedPreEncode = 0;
+    handshake.caq = settings.caq ? 1 : 0;
+    handshake.motionQualityBoost = settings.motionQualityBoost ? 1 : 0;
     handshake.audioSampleRate = settings.audioSampleRate;
     handshake.audioChannels = settings.audioChannels;
 

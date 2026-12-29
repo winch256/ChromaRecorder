@@ -177,8 +177,8 @@ Example:
     "quality": 20,
     "gop": 120,
     "preset": "Balance",
-    "preEncode": true,
-    "vbaq": true,
+    "caq": true,
+    "motionQualityBoost": true,
     "endscreenSeconds": 1.0,
     "autoStopOnMusic": false
   },
@@ -200,10 +200,10 @@ Job fields:
 | `level.embedded` | `auto_flat`, `auto_death`, or `auto_shader` |
 | `launch` | `recordButton` to exercise the level-info REC control |
 | `record` | Recorder overrides; omitted values use the documented defaults |
-| `record.preset` / `record.preEncode` / `record.vbaq` | Encoder controls: `Speed`, `Balance` (default), `Quality`, `High Quality`; booleans default to on. Packed by the helper into `-compression_level` |
+| `record.preset` / `record.caq` / `record.motionQualityBoost` | Encoder controls: `Speed`, `Balance` (default), `Quality`, `High Quality`; booleans default to on. Mapped by the helper to AMF `-quality`/`-aq_mode`/`-high_motion_quality_boost_enable`; `-preencode` is not passed; rate control is always QVBR with pre-analysis on |
 | `record.debugTiming` | Enable per-session timing lines |
 | `record.output` / `record.outputDirectory` | Override the output file/directory; accepts Unix, `Z:\`, or `C:\` paths |
-| `record.ffmpegPath` / `record.device` | Override runtime paths; accepts Unix, `Z:\`, or `C:\` paths |
+| `record.ffmpegPath` / `record.amfDir` | Override the bundled ffmpeg / AMF runtime directory (tests only); accepts Unix, `Z:\`, or `C:\` paths. `record.device` is rejected: there is no VAAPI render node anymore |
 | `record.ipcPort` | Override the helper IPC port |
 | `record.previewAtCaptureRate` | Override the preview-at-capture-rate setting; omit to use the mod's saved/default path. `record.singleRender` and `record.hidePreview` are rejected because neither has a capture-path alternative. `record.asyncDepth`, `record.bDepth`, and `record.tiles` are rejected because those options were removed and ffmpeg uses its defaults. |
 | `actions` | Timed in-game actions |
@@ -250,8 +250,8 @@ It contains at least:
     "quality": 20,
     "gop": 120,
     "preset": "Balance",
-    "preEncode": true,
-    "vbaq": true
+    "caq": true,
+    "motionQualityBoost": true
   },
   "outcome": "completed",
   "reason": "onLevelComplete",
@@ -413,7 +413,7 @@ playtest run, then rebuild normally to return the bottle to a release install.
 | `pbo-queue1-audio` | `auto_flat` | completes, queue depth 1, audio on | audio/video counters, `dropped 0`, bounded duplicates |
 | `stop-after-frames` | `auto_flat` | stop after 150 frames | reason, final status frames |
 | `stop-after-seconds` | `auto_flat` | stop after 1.5 s | reason, final status frames |
-| `encoder-settings` | `auto_flat` | stop after 120 frames, Quality/on/on | helper log marker `preset Quality, pre-encode on, vbaq on, compression_level 29` |
+| `encoder-settings` | `auto_flat` | stop after 120 frames, Quality/on/on/boost off | helper log marker `preset Quality, pre-analysis on, caq on, motion boost off` |
 | `complete-fixed` | `auto_flat` | `recorderStop`, fixed delay 0.5 s | production auto-stop, actual handoff-frame delay |
 | `complete-music` | `auto_flat` | `recorderStop`, music stop 1 s | waiting line, music stop, reason |
 | `death-discard` | `auto_death` | stop 30 frames after respawn | one discard, dropped-frame proof, final MP4 |
@@ -424,7 +424,7 @@ playtest run, then rebuild normally to return the bottle to a release install.
 | `existing-suffix` | `auto_flat` | pre-existing output | `_2.mp4`, original untouched |
 | `start-stop-soak` | `auto_flat` | 10 cycles × 30 frames | `_2`…`_10` suffix, no leaks/orphans |
 | `busy-port` | `auto_flat` | occupied IPC port | error, no crash |
-| `bad-device` | `auto_flat` | invalid VAAPI node | error/failed, status + ffmpeg log, no partial MP4 |
+| `bad-ffmpeg` | `auto_flat` | `ffmpegPath` points at a non-ffmpeg binary | error/failed, status + ffmpeg log, no partial MP4 |
 | `kill-mid-recording` | `auto_flat` | kill game process | helper stream error, no artifacts/orphans |
 
 `kill-mid-recording` targets the actual game process rather than the
@@ -494,7 +494,7 @@ Case-specific checks:
   `report.overlapProbeRejected` is true.
 * **Settings:** the `Recording started` line and helper status/ffmpeg log reflect
   the requested values.
-* **Error paths:** bad port/device runs report an `error` (or accepted
+* **Error paths:** bad port/ffmpeg runs report an `error` (or accepted
   `failed`) outcome with no crash, no final MP4, and error status only where the
   helper reached the encoder.
 * **Kill/crash:** the killed game leaves no report or final artifacts; the helper

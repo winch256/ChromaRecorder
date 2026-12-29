@@ -847,18 +847,19 @@ def verify(
     started_line = next(
         (line for line in log_text.splitlines() if "Recording started:" in line), ""
     )
-    expected_quality = int(record.get("quality", 110))
+    expected_quality = int(record.get("quality", 23))
     expected_gop = int(record.get("gop", 120))
     expected_preset = str(record.get("preset", "Balance"))
-    expected_pre_encode = bool(record.get("preEncode", True))
-    expected_vbaq = bool(record.get("vbaq", True))
+    expected_caq = bool(record.get("caq", True))
+    expected_boost = bool(record.get("motionQualityBoost", True))
     wanted = [
         f"@{expected_fps}",
-        f"AV1 CQP {expected_quality}",
+        f"AV1 QVBR level {expected_quality}",
         f"gop {expected_gop}",
         f"preset {expected_preset}",
-        f"pre-encode {'on' if expected_pre_encode else 'off'}",
-        f"vbaq {'on' if expected_vbaq else 'off'}",
+        "pre-analysis on",
+        f"caq {'on' if expected_caq else 'off'}",
+        f"motion boost {'on' if expected_boost else 'off'}",
     ]
     if "queueDepth" in verify_cfg:
         wanted.append(f"frame queue {int(verify_cfg['queueDepth'])}")
@@ -1034,11 +1035,16 @@ def verify(
                            f"{width}x{height}")
                 if report:
                     settings = report.get("settings") or {}
+                    expected_w = int(settings.get("width", 0))
+                    expected_h = int(settings.get("height", 0))
+                    # AMF pads the coded height (e.g. 1080 -> 1082) and
+                    # ffprobe reports the coded size, so allow up to 16 rows
+                    # of alignment padding beyond the captured height.
                     checks.add(
                         "video dimensions match report",
-                        width == int(settings.get("width", 0))
-                        and height == int(settings.get("height", 0)),
-                        f"{width}x{height} vs {settings.get('width')}x{settings.get('height')}",
+                        width == expected_w
+                        and expected_h <= height <= expected_h + 16,
+                        f"{width}x{height} vs {expected_w}x{expected_h}",
                     )
             if expected_audio:
                 checks.add("audio stream present", audio is not None)

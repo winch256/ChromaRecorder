@@ -8,12 +8,12 @@ This harness builds one prebuilt frame, sends it repeatedly with separate
 header/payload ``sendall`` calls (the same shape as the mod's AsyncIpc), and
 reports the helper's own receive timing.
 
-It launches a real helper against the real ffmpeg/VAAPI device by default:
+It launches a real helper against the bundled AMF ffmpeg by default:
 
     ./scripts/helper-throughput.py --width 3840 --height 2160 --frames 240
     ./scripts/helper-throughput.py --pattern zero --frames 240
 
-Use ``--helper``/``--ffmpeg``/``--device`` to point at a different build, and
+Use ``--helper``/``--ffmpeg``/``--amf-dir`` to point at a different build, and
 ``--flatpak`` to run the helper inside the configured Bottles sandbox.
 
 The printed ``receive`` fps comes from the helper's ``--debug-timing`` line and
@@ -34,14 +34,14 @@ import sys
 import time
 
 MAGIC = 0x57415231
-VERSION = 13
+VERSION = 14
 CODEC_AV1 = 2
 FINAL_FRAME_INDEX = 0xFFFFFFFF
 STATUS_MAGIC = 0x57415354
 
 # magic, version, token, width, height, fps, quality, gop, audio rate,
-# audio channels, preset, pre-encode, vbaq, reserved
-HANDSHAKE_FMT = "<IIQ" + "I" * 8 + "BB2s"
+# audio channels, preset, pre-encode(reserved off), caq, motion boost, reserved
+HANDSHAKE_FMT = "<IIQ" + "I" * 8 + "BBB1s"
 FRAME_FMT = "<II"
 FINISH_REQUEST_FMT = "<IQ"
 ACK_FMT = "<B3sI1024s"
@@ -153,19 +153,21 @@ def main() -> int:
     parser.add_argument("--helper", default=None,
                         help="defaults to helper/bin, or a fresh copy staged "
                              "in the workdir with --flatpak")
-    parser.add_argument("--ffmpeg", default="/usr/bin/ffmpeg")
-    parser.add_argument("--device", default="/dev/dri/renderD128")
+    parser.add_argument("--ffmpeg", default=None,
+                        help="defaults to helper/bin/chromarecorder-ffmpeg")
+    parser.add_argument("--amf-dir", default=None,
+                        help="defaults to the ffmpeg binary's directory")
     parser.add_argument("--flatpak", action="store_true",
                         help="run the helper through the configured Bottles bottle")
     parser.add_argument("--width", type=int, default=3840)
     parser.add_argument("--height", type=int, default=2160)
     parser.add_argument("--fps", type=int, default=60)
     parser.add_argument("--frames", type=int, default=240)
-    parser.add_argument("--quality", type=int, default=110)
+    parser.add_argument("--quality", type=int, default=23)
     parser.add_argument("--gop", type=int, default=120)
     parser.add_argument("--preset", type=int, default=1)
-    parser.add_argument("--pre-encode", type=int, default=1)
-    parser.add_argument("--vbaq", type=int, default=1)
+    parser.add_argument("--caq", type=int, default=1)
+    parser.add_argument("--motion-quality-boost", type=int, default=1)
     parser.add_argument("--pattern", choices=["stripes", "noise", "zero"], default="stripes")
     parser.add_argument("--workdir", default=None,
                         help="where the temporary output/log files are kept "
@@ -196,6 +198,23 @@ def main() -> int:
             args.helper = built
     if not os.path.isfile(args.helper) or not os.access(args.helper, os.X_OK):
         raise SystemExit(f"helper is missing or not executable: {args.helper}")
+    if args.ffmpeg is None:
+        args.ffmpeg = os.path.join(repo_root(), "helper/bin/chromarecorder-ffmpeg")
+    if args.flatpak:
+        # Stage the bundled ffmpeg + AMF runtime next to the staged helper.
+        for name in ("chromarecorder-ffmpeg", "libamfrt64.so.1", "libamdenc64.so"):
+            src = os.path.join(repo_root(), "helper/bin", name)
+            if not os.path.isfile(src):
+                raise SystemExit(f"bundled {name} is missing at {src} "
+                                 "(run ./container/build-ffmpeg.sh first)")
+            dst = os.path.join(args.workdir, name)
+            shutil.copy2(src, dst)
+            if name == "chromarecorder-ffmpeg":
+                os.chmod(dst, 0o755)
+                args.ffmpeg = dst
+        args.amf_dir = args.workdir
+    elif args.amf_dir is None:
+        args.amf_dir = os.path.dirname(os.path.abspath(args.ffmpeg))
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     stem = f"throughput-{stamp}-{args.width}x{args.height}-{args.frames}f"
@@ -212,12 +231,15 @@ def main() -> int:
         "--token", str(args.token),
         "--width", str(args.width), "--height", str(args.height),
         "--fps", str(args.fps), "--codec", str(CODEC_AV1),
-        "--global-quality", str(args.quality), "--gop", str(args.gop),
-        "--preset", str(args.preset), "--pre-encode", str(args.pre_encode),
-        "--vbaq", str(args.vbaq),
-        "--output", output, "--ffmpeg", args.ffmpeg, "--device", args.device,
+        "--quality", str(args.quality), "--gop", str(args.gop),
+        "--preset", str(args.preset),
+        "--caq", str(args.caq),
+        "--motion-quality-boost", str(args.motion_quality_boost),
+        "--output", output, "--ffmpeg", args.ffmpeg,
         "--log", helper_log, "--debug-timing",
     ]
+    if args.amf_dir:
+        helper_cmd += ["--amf-dir", args.amf_dir]
 
     print(f"helper: {args.helper}")
     print(f"frame:  {args.width}x{args.height} {args.pattern} nv12 "
@@ -233,7 +255,8 @@ def main() -> int:
             args.width, args.height, args.fps,
             args.quality, args.gop,
             0, 0,  # audio disabled so the harness measures video only
-            args.preset, args.pre_encode, args.vbaq, b"\0\0",
+            args.preset, 0, args.caq,
+            args.motion_quality_boost, b"\0",
         )
         sock.sendall(handshake)
         accepted, _, path_length, ack_path = struct.unpack(

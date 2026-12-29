@@ -23,7 +23,7 @@ Expected:
 ./container/preflight.sh
 ```
 
-Checks: Podman image, host/sandbox `av1_vaapi`, CQP `-global_quality` encode, Bottles paths, Wine `start /unix`, and bundled-helper staging state (`mod/resources/chromarecorder-helper`).
+Checks: Podman image, bundled ffmpeg `av1_amf` + AMF runtime, QVBR AMF encode (host and inside the Bottles sandbox), Bottles paths, Wine `start /unix`, and bundled staging state (`mod/resources/chromarecorder-helper`, `chromarecorder-ffmpeg`, `libamfrt64.so.1`, `libamdenc64.so`).
 
 ## 2. Helper protocol self-test
 
@@ -38,16 +38,20 @@ rm -f "$OUT"*
 mkdir -p "$BOTTLE_PREFIX/drive_c/chromarecorder-helper-tests"
 STAGED_HELPER="$BOTTLE_PREFIX/drive_c/chromarecorder-helper-tests/chromarecorder-helper"
 install -m 0755 "$HELPER_BUILD" "$STAGED_HELPER"
+STAGED_DIR="$(dirname "$STAGED_HELPER")"
+install -m 0755 "$FFMPEG_BUILD" "$STAGED_DIR/chromarecorder-ffmpeg"
+install -m 0644 "$AMF_RT_BUILD" "$STAGED_DIR/libamfrt64.so.1"
+install -m 0644 "$AMF_ENC_BUILD" "$STAGED_DIR/libamdenc64.so"
 
 flatpak run --command=sh "$BOTTLE_APP_ID" -c \
   "'$STAGED_HELPER' --port 27183 --audio-port 27184 --token 123456789 \
-   --width 640 --height 360 --fps 60 --codec 2 --global-quality 20 \
+   --width 640 --height 360 --fps 60 --codec 2 --quality 20 \
    --gop 120 --output '$OUT' \
-   --ffmpeg /usr/bin/ffmpeg --device /dev/dri/renderD128" \
+   --ffmpeg '$STAGED_DIR/chromarecorder-ffmpeg' --amf-dir '$STAGED_DIR'" \
    >/tmp/opencode/helper-test.log 2>&1 &
 
 python3 scripts/helper-selftest.py --port 27183 --audio-port 27184 --token 123456789 \
-  --width 640 --height 360 --fps 60 --codec 2 --global-quality 20 \
+  --width 640 --height 360 --fps 60 --codec 2 --quality 20 \
   --gop 120 --frames 120 --audio-rate 48000 --audio-channels 2 --output "$OUT"
 ```
 
@@ -107,7 +111,7 @@ separate header/payload writes as the mod, and reports the helper's own
 ```sh
 ./scripts/helper-throughput.py --flatpak                     # 4K, 240 frames
 ./scripts/helper-throughput.py --flatpak --width 1920 --height 1080
-./scripts/helper-throughput.py --pattern zero                # host ffmpeg
+./scripts/helper-throughput.py --pattern zero                # bundled AMF ffmpeg
 ```
 
 Expected on the baseline machine: `ok=True`, 4K receive ~45–48 fps after the
@@ -157,17 +161,17 @@ CHROMARECORDER_PLAYTEST=1 ./container/build-mod.sh
 
 ## 3. Direct-setting and suffix checks
 
-* Repeat the self-test with `--global-quality 1 --gop 30`.
-* Repeat with `--global-quality 255 --gop 600`.
-* Confirm the default handshake logs `preset Balance, pre-encode on, vbaq on, compression_level 1` (AMD-recommended, equivalent to 27), and `--preset 2 --pre-encode 1 --vbaq 1` logs `preset Quality, pre-encode on, vbaq on, compression_level 29`. `--preset 0 --pre-encode 0 --vbaq 0` logs `compression_level 0`.
+* Repeat the self-test with `--quality 1 --gop 30`.
+* Repeat with `--quality 51 --gop 600`.
+* Confirm the default handshake logs `preset Balance, pre-analysis on, caq on, motion boost on`, and `--preset 2 --caq 1 --motion-quality-boost 0` logs `preset Quality, pre-analysis on, caq on, motion boost off`. The helper passes these to AMF as `-quality`/`-aq_mode`/`-high_motion_quality_boost_enable` with `-rc qvbr -qvbr_quality_level` and always-on `-preanalysis 1`.
 * Create a dummy existing output file and re-run: both the ack and final status should print a `_2.mp4` path, the new video should be written there, and the original should remain untouched.
 * Confirm successful recordings leave no `.status.json` or `.ffmpeg.log` beside the MP4.
-* Confirm invalid values (e.g. `--global-quality 0` and `--global-quality 256`) are rejected by the helper with exit code 2 and a CLI error message.
+* Confirm invalid values (e.g. `--quality 0` and `--quality 52`) are rejected by the helper with exit code 2 and a CLI error message.
 
 ### Resolution regression check
 
 * A 1920x1080 game window must log `Recording at game resolution 1920x1080`. Wine sometimes reports an odd framebuffer height; the mod rounds odd dimensions down instead of up to 1082.
-* AMD VAAPI AV1 on this stack codes a requested 1920x1080 frame as 1920x1082. GStreamer/Nautilus report the coded AV1 height, so `1920 x 1082` in GNOME Files is expected and is not changed by rewriting `render_size` in the AV1 bitstream.
+* AMD AMF AV1 codes a requested 1920x1080 frame as 1920x1082. GStreamer/Nautilus report the coded AV1 height, so `1920 x 1082` in GNOME Files is expected.
 * FFmpeg/VLC decode and display the full coded frame, including the two padded rows:
 
   ```sh
@@ -187,7 +191,7 @@ OUT="$OUTPUT_DIR/discard-test.mp4"
 rm -f "$OUT"*
 # launch the helper as in section 2, then:
 python3 scripts/helper-selftest.py --port 27183 --audio-port 27184 --token 123456789 \
-  --width 640 --height 360 --fps 60 --codec 2 --global-quality 20 \
+  --width 640 --height 360 --fps 60 --codec 2 --quality 20 \
   --gop 120 --frames 120 --audio-rate 48000 --audio-channels 2 \
   --reset-after 30 --reset-after 60 --output "$OUT"
 ```
@@ -201,11 +205,11 @@ With GD running in the bottle, start a recording and check:
 * A `chromarecorder-helper` native process exists. The Geode log shows the generated
   `/tmp/chromarecorder-launch-<token>.sh` bootstrap path; that script removes
   itself before `exec`ing the helper, so no launch script is left behind.
-* Geode log shows `Recording started ... AV1 CQP ..., gop ..., preset ..., pre-encode ..., vbaq ..., audio 48000 Hz/2 ch` (or `audio disabled`) and `Audio tap attached: ... s lock-free ring` when audio is enabled.
+* Geode log shows `Recording started ... AV1 QVBR level ..., gop ..., preset ..., pre-analysis on, caq ..., motion boost ..., audio 48000 Hz/2 ch` (or `audio disabled`) and `Audio tap attached: ... s lock-free ring` when audio is enabled.
 * The level info screen shows a small **REC** button in the top-left corner, below the back button, without covering level stats or play controls.
 * Stopping produces an in-game "Recording saved: <filename>" notice with the path from `FinalStatus` (not just the earlier ack).
 * The IPC final status is successful, the MP4 probes as AV1 plus FLAC, and playback contains both picture and game audio; no success sidecars are created.
-* Changing **CQP Quality**, **Encoder Preset**, **Pre-Encode**, **VBAQ**, **Keyframe Interval**, or **Record Game Audio** in the Geode settings menu changes the next recording's Geode or helper log. Changing **Automatic Stop** or **Extra Seconds After Level End** changes when the Geode log reports the automatic stop. Async depth, B-frame depth, and tile layout are not settings or helper flags; ffmpeg leaves those options unset and uses its defaults.
+* Changing **QVBR Quality Level**, **Encoder Preset**, , **CAQ**, **High Motion Quality Boost**, **Keyframe Interval**, or **Record Game Audio** in the Geode settings menu changes the next recording's Geode or helper log. Changing **Automatic Stop** or **Extra Seconds After Level End** changes when the Geode log reports the automatic stop. Async depth, B-frame depth, and tile layout are not settings or helper flags; ffmpeg leaves those options unset and uses its defaults.
 * No orphan helper remains after GD exits.
 
 ## 5. In-game capture
@@ -425,8 +429,8 @@ history for the historical A/B numbers (golden-frame
 * Path settings are Linux paths inside the Bottles sandbox and the mod only works under Wine. Native Windows is rejected with a clear notice instead of attempting to launch the bundled Linux helper.
 * Mod loads with GD 2.2091 and Geode 6.x in the configured bottle.
 * Settings changes take effect on the next recording without restarting GD.
-* `h264_vaapi`/`hevc_vaapi` are no longer selectable; only AV1 appears in settings and helper validation.
-* Encoder Preset, Pre-Encode, and VBAQ appear alongside the direct CQP/GOP settings and the helper maps them to `-compression_level`; async depth, B-frame depth, and tile layout do not appear.
+* Only AV1 (`av1_amf`) is selectable; H.264/HEVC are not offered in settings or helper validation.
+* Encoder Preset, CAQ, and High Motion Quality Boost appear alongside the direct QVBR/GOP settings and the helper maps them to AMF `-quality`/`-aq_mode`/`-high_motion_quality_boost_enable` with always-on `-preanalysis 1`; async depth, B-frame depth, and tile layout do not appear. There is no ffmpeg-path or VAAPI-device setting: encoding uses the bundled AMF ffmpeg.
 * Force-TPS on/off cases (`force-tps-on`, `force-tps-off`) still pass. Compare
   frame count and duration against the previous release before accepting a
   hook-priority change.

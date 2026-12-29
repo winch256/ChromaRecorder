@@ -14,8 +14,9 @@
 # Failure cases: drop-without-final, kill-after, hung-client,
 # final-count-mismatch, and reset-path fault injection.
 #
-# Requirements: an AMD VAAPI device, ffmpeg + av1_vaapi, /dev/shm, and
-# helper/bin/chromarecorder-helper (run ./container/build-helper.sh first).
+# Requirements: an AMD GPU with AV1 AMF support, bundled ffmpeg + AMF runtime
+# in helper/bin (run ./container/build-helper.sh and ./container/build-ffmpeg.sh
+# first), AMF-visible Vulkan, and /dev/shm.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -43,8 +44,28 @@ elif [ "$USE_FLATPAK" = "1" ]; then
         echo "Failed to stage helper at $HELPER_PATH" >&2
         exit 1
     fi
+    # Stage the bundled ffmpeg + AMF runtime next to the helper; the sandbox
+    # cannot reliably see helper/bin on the host.
+    for artifact in chromarecorder-ffmpeg libamfrt64.so.1 libamdenc64.so; do
+        src="$RECORDER_ROOT/helper/bin/$artifact"
+        if [ ! -f "$src" ]; then
+            echo "Missing bundled artifact: $src" >&2
+            echo "Run ./container/build-ffmpeg.sh first." >&2
+            exit 1
+        fi
+        install -m 0755 "$src" "$(dirname "$HELPER_PATH")/$artifact"
+    done
+    FFMPEG_PATH="$(dirname "$HELPER_PATH")/chromarecorder-ffmpeg"
+    AMF_DIR="$(dirname "$HELPER_PATH")"
 else
     HELPER_PATH="$HELPER_BUILD"
+    FFMPEG_PATH="$FFMPEG_BUILD"
+    AMF_DIR="$RECORDER_ROOT/helper/bin"
+fi
+# An explicit HELPER_TEST_BIN override keeps pointing at its own directory.
+if [ -n "${HELPER_TEST_BIN:-}" ]; then
+    FFMPEG_PATH="${FFMPEG_PATH:-$FFMPEG_BUILD}"
+    AMF_DIR="$(dirname "$FFMPEG_PATH")"
 fi
 
 DIAGDIR="$OUTDIR/diagnostics"
@@ -72,8 +93,9 @@ pass() { echo "PASS $1"; PASS=$((PASS + 1)); }
 fail() { echo "FAIL $1${2:+ ($2)}"; FAIL=$((FAIL + 1)); }
 
 # Shared by launch_helper and run_client so both sides send the same encoder
-# settings. The default is the AMD-recommended Balance + pre-encode + VBAQ.
-ENCODER_ARGS=(--preset 1 --pre-encode 1 --vbaq 1)
+# settings. The default is Balance + CAQ + motion boost; QVBR
+# rate control and Pre-Analysis are always on in the helper.
+ENCODER_ARGS=(--preset 1 --caq 1 --motion-quality-boost 1)
 
 # Ask the kernel for two unused loopback ports. The sockets close when Python
 # exits; the tiny bind race is acceptable for a local test matrix.
@@ -99,10 +121,10 @@ launch_helper() {
     "${HELPER_CMD[@]}" \
         --port "$PORT" --audio-port "$AUDIO_PORT" --token 123456789 \
         --width "$width" --height "$height" --fps 60 --codec 2 \
-        --global-quality "$quality" --gop "$gop" \
+        --quality "$quality" --gop "$gop" \
         "${ENCODER_ARGS[@]}" \
-        --output "$out" --diagnostics-dir "$DIAGDIR" --ffmpeg /usr/bin/ffmpeg \
-        --device /dev/dri/renderD128 --debug-timing "$@" \
+        --output "$out" --diagnostics-dir "$DIAGDIR" --ffmpeg "$FFMPEG_PATH" \
+        --amf-dir "$AMF_DIR" --debug-timing "$@" \
         >"$HELPER_LOG" 2>&1 &
     HELPER_PID=$!
 }
@@ -113,7 +135,7 @@ run_client() {
     python3 "$HERE/helper-selftest.py" \
         --port "$PORT" --audio-port "$AUDIO_PORT" --token 123456789 \
         --width "$width" --height "$height" --fps 60 --codec 2 \
-        --global-quality "$quality" --gop "$gop" \
+        --quality "$quality" --gop "$gop" \
         "${ENCODER_ARGS[@]}" \
         --frames "$frames" --audio-rate 48000 --audio-channels 2 \
         --output "$out" "$@"
@@ -207,28 +229,28 @@ run_success_case "audio-lead" 120 640 360 120 20 120 --audio-lead
 run_success_case "double-reset" 60 640 360 120 20 120 --reset-after 30 --reset-after 60
 run_success_case "double-reset-nv12" 60 640 360 120 20 120 --reset-after 30 --reset-after 60
 run_success_case "extreme-low" 120 640 360 120 1 30
-run_success_case "extreme-high" 120 640 360 120 255 600
+run_success_case "extreme-high" 120 640 360 120 51 600
 
 run_encoder_case() {
     local name=$1 expected=$2 width=$3 height=$4 frames=$5 quality=$6 gop=$7
-    local preset=$8 pre=$9 vbaq=${10} marker=${11}
-    ENCODER_ARGS=(--preset "$preset" --pre-encode "$pre" --vbaq "$vbaq")
+    local preset=$8 caq=${9} boost=${10} marker=${11}
+    ENCODER_ARGS=(--preset "$preset" --caq "$caq" --motion-quality-boost "$boost")
     run_success_case "$name" "$expected" "$width" "$height" "$frames" "$quality" "$gop" --no-audio
     if grep -qF "$marker" "$HELPER_LOG" 2>/dev/null; then
-        pass "$name-compression-level"
+        pass "$name-encoder-settings"
     else
-        fail "$name-compression-level" "missing '$marker' in $HELPER_LOG"
+        fail "$name-encoder-settings" "missing '$marker' in $HELPER_LOG"
     fi
-    ENCODER_ARGS=(--preset 1 --pre-encode 1 --vbaq 1)
+    ENCODER_ARGS=(--preset 1 --caq 1 --motion-quality-boost 1)
 }
 run_encoder_case "encoder-speed" 30 640 360 30 20 120 0 0 0 \
-    "preset Speed, pre-encode off, vbaq off, compression_level 0"
+    "preset Speed, pre-analysis on, caq off, motion boost off"
 run_encoder_case "encoder-balance" 30 640 360 30 20 120 1 1 1 \
-    "preset Balance, pre-encode on, vbaq on, compression_level 1"
+    "preset Balance, pre-analysis on, caq on, motion boost on"
 run_encoder_case "encoder-quality" 30 640 360 30 20 120 2 1 1 \
-    "preset Quality, pre-encode on, vbaq on, compression_level 29"
-run_encoder_case "encoder-high" 30 640 360 30 20 120 3 1 1 \
-    "preset High Quality, pre-encode on, vbaq on, compression_level 31"
+    "preset Quality, pre-analysis on, caq on, motion boost on"
+run_encoder_case "encoder-high" 30 640 360 30 20 120 3 0 1 \
+    "preset High Quality, pre-analysis on, caq off, motion boost on"
 
 # --- Explicit abort: no artifacts ------------------------------------------
 ABORT_OUT="$OUTDIR/abort-$STAMP.mp4"
@@ -343,7 +365,7 @@ rm -f "$BAD_TEMP_FILE"
 VALID_CLI_ARGS=(
     --port 27183 --audio-port 27184 --token 123456789
     --width 640 --height 360 --fps 60 --codec 2
-    --global-quality 20 --gop 120 --preset 1 --pre-encode 1 --vbaq 1
+    --quality 20 --gop 120 --preset 1 --caq 1 --motion-quality-boost 1
     --output "$OUTDIR/invalid-$STAMP.mp4"
 )
 reject_invalid_cli() {
@@ -357,9 +379,9 @@ reject_invalid_cli() {
         fail "$name" "helper exit $code (expected 2)"
     fi
 }
-for BAD_QUALITY in 0 256; do
+for BAD_QUALITY in 0 52; do
     reject_invalid_cli "invalid-quality-$BAD_QUALITY-rejected" \
-        --global-quality "$BAD_QUALITY"
+        --quality "$BAD_QUALITY"
 done
 for BAD_PRESET in -1 4; do
     reject_invalid_cli "invalid-preset-$BAD_PRESET-rejected" --preset "$BAD_PRESET"
