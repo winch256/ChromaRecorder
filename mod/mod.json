@@ -19,6 +19,9 @@
     "info": "Report bugs and feature requests on the GitHub issue tracker.",
     "url": "https://github.com/winch256/ChromaRecorder/issues"
   },
+  "dependencies": {
+    "geode.node-ids": ">=v1.25.1"
+  },
   "resources": {
     "files": [
       "resources/chromarecorder-helper",

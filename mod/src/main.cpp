@@ -9,8 +9,8 @@
 #include <Geode/loader/GameEvent.hpp>
 #include <Geode/loader/Mod.hpp>
 #include <Geode/loader/SettingV3.hpp>
-#include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/FMODAudioEngine.hpp>
+#include <Geode/ui/BasedButtonSprite.hpp>
 #include <Geode/modify/CCScheduler.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/LevelInfoLayer.hpp>
@@ -572,9 +572,15 @@ void stopRecordingForPlaytest(bool discard) {
 class $modify(RecordLevelInfoLayer, LevelInfoLayer) {
     bool init(GJGameLevel* level, bool challenge) {
         if (!LevelInfoLayer::init(level, challenge)) return false;
-        if (getChildByID("chroma-record-menu"_spr)) return true;
+        if (getChildByIDRecursive("chroma-record-button"_spr)) return true;
 
-        auto* sprite = ButtonSprite::create("REC", 0.5f);
+        auto* label = cocos2d::CCLabelBMFont::create("REC", "bigFont.fnt");
+        if (!label) return true;
+        auto* sprite = geode::CircleButtonSprite::create(
+            label,
+            geode::CircleBaseColor::Red,
+            geode::CircleBaseSize::Small
+        );
         if (!sprite) return true;
         auto* item = CCMenuItemExt::createSpriteExtra(sprite, [this](CCMenuItemSpriteExtra* sender) {
             this->activateRecord(sender);
@@ -582,33 +588,39 @@ class $modify(RecordLevelInfoLayer, LevelInfoLayer) {
         if (!item) return true;
         item->setID("chroma-record-button"_spr);
 
-        // Place the utility control below the back button with enough vertical
-        // clearance for its hitbox on the compact game viewport.
-        auto* menu = cocos2d::CCMenu::create();
-        menu->setID("chroma-record-menu"_spr);
-        menu->addChild(item);
-        auto winSize = cocos2d::CCDirector::sharedDirector()->getWinSize();
-        menu->setPosition({26.f, winSize.height - 100.f});
-        addChild(menu, 100);
+        auto* playMenu = geode::cast::typeinfo_cast<cocos2d::CCMenu*>(getChildByID("play-menu"));
+        auto* playButton = playMenu ? playMenu->getChildByID("play-button") : nullptr;
+        if (!playMenu || !playButton) {
+            geode::log::warn("play-menu or play-button not found; cannot attach ChromaRecorder REC button");
+            return true;
+        }
+
+        auto const playBox = playButton->boundingBox();
+        auto const itemSize = item->getScaledContentSize();
+        item->setPosition({
+            playBox.getMinX() + itemSize.width * 0.1f,
+            playBox.getMinY() + itemSize.height * 0.4f,
+        });
+        playMenu->addChild(item, 1);
+
+        auto const winSize = cocos2d::CCDirector::sharedDirector()->getWinSize();
+        auto const worldCenter = playMenu->convertToWorldSpace(item->getPosition());
 
 #ifdef CHROMARECORDER_PLAYTEST
-        auto const size = item->getContentSize();
         chroma_recorder::playtest::onRecordButtonProbe(
-            menu->getPositionX() + item->getPositionX(),
-            menu->getPositionY() + item->getPositionY(),
-            size.width, size.height, winSize.width, winSize.height);
+            worldCenter.x, worldCenter.y,
+            itemSize.width, itemSize.height, winSize.width, winSize.height);
         auto* layerChildren = getChildren();
         for (unsigned int i = 0; layerChildren && i < layerChildren->count(); ++i) {
             auto* otherMenu = geode::cast::typeinfo_cast<cocos2d::CCMenu*>(
                 layerChildren->objectAtIndex(i));
-            if (!otherMenu || otherMenu == menu || !otherMenu->isVisible()) continue;
-            if (otherMenu->getID() == "chroma-record-menu"_spr) continue;
+            if (!otherMenu || !otherMenu->isVisible()) continue;
 
             auto* menuItems = otherMenu->getChildren();
             for (unsigned int j = 0; menuItems && j < menuItems->count(); ++j) {
                 auto* control = geode::cast::typeinfo_cast<cocos2d::CCMenuItem*>(
                     menuItems->objectAtIndex(j));
-                if (!control || !control->isVisible()) continue;
+                if (!control || control == item || !control->isVisible()) continue;
 
                 auto const controlSize = control->getContentSize();
                 auto const anchor = control->getAnchorPoint();
@@ -641,8 +653,8 @@ class $modify(RecordLevelInfoLayer, LevelInfoLayer) {
         }
 #endif
 
-        geode::log::debug("Added ChromaRecorder record button at ({}, {})",
-                          menu->getPositionX(), menu->getPositionY());
+        geode::log::debug("Added ChromaRecorder record button to play-menu at ({}, {})",
+                          worldCenter.x, worldCenter.y);
         return true;
     }
 
