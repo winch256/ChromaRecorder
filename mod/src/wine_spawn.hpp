@@ -28,12 +28,13 @@ struct LaunchInfo {
     uint32_t height = 0;
     uint32_t fps = 60;
     uint32_t codec = 2; // AV1; argv-only (not a wire field)
-    uint32_t quality = 23;
-    uint32_t gop = 120;
-    uint32_t preset = static_cast<uint32_t>(protocol::EncoderPreset::Balance);
-    bool caq = true;
-    bool motionQualityBoost = true;
     bool debugTiming = false;
+    // Validation mode bypasses recording setup and writes the option-name
+    // check result to resultUnix (read on Windows via resultWindows).
+    bool validateOnly = false;
+    std::string encodeOptionsForValidation;
+    std::string resultUnix;
+    std::string resultWindows;
 };
 
 /// True when the mod is running under Wine (for example inside Bottles) rather

@@ -847,19 +847,30 @@ def verify(
     started_line = next(
         (line for line in log_text.splitlines() if "Recording started:" in line), ""
     )
-    expected_quality = int(record.get("quality", 23))
-    expected_gop = int(record.get("gop", 120))
-    expected_preset = str(record.get("preset", "Balance"))
-    expected_caq = bool(record.get("caq", True))
-    expected_boost = bool(record.get("motionQualityBoost", True))
+    if "encodeOptions" in record:
+        expected_options = str(record.get("encodeOptions", ""))
+    else:
+        expected_quality = int(record.get("quality", 30))
+        expected_gop = int(record.get("gop", 120))
+        expected_preset_name = str(record.get("preset", "Balance"))
+        expected_preset = {
+            "Speed": "speed",
+            "Balance": "balanced",
+            "Quality": "quality",
+            "High Quality": "high_quality",
+        }.get(expected_preset_name, "balanced")
+        expected_caq = "caq" if bool(record.get("caq", True)) else "none"
+        expected_boost = "1" if bool(record.get("motionQualityBoost", True)) else "0"
+        expected_options = (
+            f"-c:v av1_amf -usage transcoding -quality {expected_preset} "
+            f"-rc qvbr -qvbr_quality_level {expected_quality} "
+            f"-preanalysis true -g {expected_gop} "
+            f"-aq_mode {expected_caq} "
+            f"-high_motion_quality_boost_enable {expected_boost}"
+        )
     wanted = [
         f"@{expected_fps}",
-        f"AV1 QVBR level {expected_quality}",
-        f"gop {expected_gop}",
-        f"preset {expected_preset}",
-        "pre-analysis on",
-        f"caq {'on' if expected_caq else 'off'}",
-        f"motion boost {'on' if expected_boost else 'off'}",
+        f"encode options: {expected_options}",
     ]
     if "queueDepth" in verify_cfg:
         wanted.append(f"frame queue {int(verify_cfg['queueDepth'])}")

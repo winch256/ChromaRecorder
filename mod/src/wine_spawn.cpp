@@ -112,25 +112,27 @@ LaunchOutcome launchWithHelper(
     script << "fi\n";
     script << "printf 'ok\\n' > " << shellQuote(unixStatus) << "\n";
     script << "exec \"$helper\"";
-    appendArg(script, "--port", static_cast<uint64_t>(info.port));
-    appendArg(script, "--audio-port", static_cast<uint64_t>(info.audioPort));
-    appendArg(script, "--token", info.token);
-    appendArg(script, "--width", static_cast<uint64_t>(info.width));
-    appendArg(script, "--height", static_cast<uint64_t>(info.height));
-    appendArg(script, "--fps", static_cast<uint64_t>(info.fps));
-    appendArg(script, "--codec", static_cast<uint64_t>(info.codec));
-    appendArg(script, "--quality", static_cast<uint64_t>(info.quality));
-    appendArg(script, "--gop", static_cast<uint64_t>(info.gop));
-    appendArg(script, "--preset", static_cast<uint64_t>(info.preset));
-    appendArg(script, "--caq", static_cast<uint64_t>(info.caq ? 1 : 0));
-    appendArg(script, "--motion-quality-boost", static_cast<uint64_t>(info.motionQualityBoost ? 1 : 0));
-    appendArg(script, "--output", info.output);
-    if (!info.tempDir.empty()) appendArg(script, "--temp-dir", info.tempDir);
-    if (!info.diagnosticsDir.empty()) appendArg(script, "--diagnostics-dir", info.diagnosticsDir);
-    appendArg(script, "--ffmpeg", info.ffmpegPath);
-    if (!info.amfDir.empty()) appendArg(script, "--amf-dir", info.amfDir);
-    if (!info.sessionLog.empty()) appendArg(script, "--log", info.sessionLog);
-    if (info.debugTiming) script << " --debug-timing";
+    if (info.validateOnly) {
+        appendArg(script, "--validate-options", info.encodeOptionsForValidation);
+        appendArg(script, "--result-file", info.resultUnix);
+        appendArg(script, "--ffmpeg", info.ffmpegPath);
+        if (!info.amfDir.empty()) appendArg(script, "--amf-dir", info.amfDir);
+    } else {
+        appendArg(script, "--port", static_cast<uint64_t>(info.port));
+        appendArg(script, "--audio-port", static_cast<uint64_t>(info.audioPort));
+        appendArg(script, "--token", info.token);
+        appendArg(script, "--width", static_cast<uint64_t>(info.width));
+        appendArg(script, "--height", static_cast<uint64_t>(info.height));
+        appendArg(script, "--fps", static_cast<uint64_t>(info.fps));
+        appendArg(script, "--codec", static_cast<uint64_t>(info.codec));
+        appendArg(script, "--output", info.output);
+        if (!info.tempDir.empty()) appendArg(script, "--temp-dir", info.tempDir);
+        if (!info.diagnosticsDir.empty()) appendArg(script, "--diagnostics-dir", info.diagnosticsDir);
+        appendArg(script, "--ffmpeg", info.ffmpegPath);
+        if (!info.amfDir.empty()) appendArg(script, "--amf-dir", info.amfDir);
+        if (!info.sessionLog.empty()) appendArg(script, "--log", info.sessionLog);
+        if (info.debugTiming) script << " --debug-timing";
+    }
     script << '\n';
 
     if (!writeFile(windowsScript, script.str(), error)) return LaunchOutcome::Failed;

@@ -45,14 +45,15 @@ install -m 0644 "$AMF_ENC_BUILD" "$STAGED_DIR/libamdenc64.so"
 
 flatpak run --command=sh "$BOTTLE_APP_ID" -c \
   "'$STAGED_HELPER' --port 27183 --audio-port 27184 --token 123456789 \
-   --width 640 --height 360 --fps 60 --codec 2 --quality 20 \
-   --gop 120 --output '$OUT' \
+   --width 640 --height 360 --fps 60 --codec 2 \
+   --output '$OUT' \
    --ffmpeg '$STAGED_DIR/chromarecorder-ffmpeg' --amf-dir '$STAGED_DIR'" \
    >/tmp/opencode/helper-test.log 2>&1 &
 
 python3 scripts/helper-selftest.py --port 27183 --audio-port 27184 --token 123456789 \
-  --width 640 --height 360 --fps 60 --codec 2 --quality 20 \
-  --gop 120 --frames 120 --audio-rate 48000 --audio-channels 2 --output "$OUT"
+  --width 640 --height 360 --fps 60 --codec 2 \
+  --encode-options "-c:v av1_amf -usage transcoding -quality balanced -rc qvbr -qvbr_quality_level 30 -preanalysis true -g 120 -aq_mode caq -high_motion_quality_boost_enable 1" \
+  --frames 120 --audio-rate 48000 --audio-channels 2 --output "$OUT"
 ```
 
 Expected client output:
@@ -161,12 +162,12 @@ CHROMARECORDER_PLAYTEST=1 ./container/build-mod.sh
 
 ## 3. Direct-setting and suffix checks
 
-* Repeat the self-test with `--quality 1 --gop 30`.
-* Repeat with `--quality 51 --gop 600`.
-* Confirm the default handshake logs `preset Balance, pre-analysis on, caq on, motion boost on`, and `--preset 2 --caq 1 --motion-quality-boost 0` logs `preset Quality, pre-analysis on, caq on, motion boost off`. The helper passes these to AMF as `-quality`/`-aq_mode`/`-high_motion_quality_boost_enable` with `-rc qvbr -qvbr_quality_level` and always-on `-preanalysis 1`.
+* Repeat the self-test with `-qvbr_quality_level 1 -g 30` in `--encode-options`.
+* Repeat with `-qvbr_quality_level 51 -g 600` in `--encode-options`.
+* Confirm the default handshake logs the default encode options string, and a custom `--encode-options` string with `-quality quality` and `-aq_mode none` is passed through unchanged.
 * Create a dummy existing output file and re-run: both the ack and final status should print a `_2.mp4` path, the new video should be written there, and the original should remain untouched.
 * Confirm successful recordings leave no `.status.json` or `.ffmpeg.log` beside the MP4.
-* Confirm invalid values (e.g. `--quality 0` and `--quality 52`) are rejected by the helper with exit code 2 and a CLI error message.
+* Confirm unknown option names, missing values, and a missing `-c:v av1_amf` are rejected by the helper; `--validate-options`, `--result-file`, `--ffmpeg` reports `ok` or `error` for the option-name check.
 
 ### Resolution regression check
 
@@ -191,8 +192,9 @@ OUT="$OUTPUT_DIR/discard-test.mp4"
 rm -f "$OUT"*
 # launch the helper as in section 2, then:
 python3 scripts/helper-selftest.py --port 27183 --audio-port 27184 --token 123456789 \
-  --width 640 --height 360 --fps 60 --codec 2 --quality 20 \
-  --gop 120 --frames 120 --audio-rate 48000 --audio-channels 2 \
+  --width 640 --height 360 --fps 60 --codec 2 \
+  --encode-options "-c:v av1_amf -usage transcoding -quality balanced -rc qvbr -qvbr_quality_level 30 -preanalysis true -g 120 -aq_mode caq -high_motion_quality_boost_enable 1" \
+  --frames 120 --audio-rate 48000 --audio-channels 2 \
   --reset-after 30 --reset-after 60 --output "$OUT"
 ```
 
@@ -205,11 +207,11 @@ With GD running in the bottle, start a recording and check:
 * A `chromarecorder-helper` native process exists. The Geode log shows the generated
   `/tmp/chromarecorder-launch-<token>.sh` bootstrap path; that script removes
   itself before `exec`ing the helper, so no launch script is left behind.
-* Geode log shows `Recording started ... AV1 QVBR level ..., gop ..., preset ..., pre-analysis on, caq ..., motion boost ..., audio 48000 Hz/2 ch` (or `audio disabled`) and `Audio tap attached: ... s lock-free ring` when audio is enabled.
+* Geode log shows `Recording started ... av1_amf encode options: ..., audio 48000 Hz/2 ch` (or `audio disabled`) and `Audio tap attached: ... s lock-free ring` when audio is enabled.
 * The level info screen shows a small **REC** button in the top-left corner, below the back button, without covering level stats or play controls.
 * Stopping produces an in-game "Recording saved: <filename>" notice with the path from `FinalStatus` (not just the earlier ack).
 * The IPC final status is successful, the MP4 probes as AV1 plus FLAC, and playback contains both picture and game audio; no success sidecars are created.
-* Changing **QVBR Quality Level**, **Encoder Preset**, , **CAQ**, **High Motion Quality Boost**, **Keyframe Interval**, or **Record Game Audio** in the Geode settings menu changes the next recording's Geode or helper log. Changing **Automatic Stop** or **Extra Seconds After Level End** changes when the Geode log reports the automatic stop. Async depth, B-frame depth, and tile layout are not settings or helper flags; ffmpeg leaves those options unset and uses its defaults.
+* Editing **FFmpeg Encode Options** or changing **Record Game Audio** in the Geode settings menu changes the next recording's Geode or helper log. **Test FFmpeg Options** reports `ok` for the default and an unknown-option error for `-c:v av1_amf -bogus 1`. Changing **Automatic Stop** or **Extra Seconds After Level End** changes when the Geode log reports the automatic stop.
 * No orphan helper remains after GD exits.
 
 ## 5. In-game capture
@@ -430,7 +432,7 @@ history for the historical A/B numbers (golden-frame
 * Mod loads with GD 2.2091 and Geode 6.x in the configured bottle.
 * Settings changes take effect on the next recording without restarting GD.
 * Only AV1 (`av1_amf`) is selectable; H.264/HEVC are not offered in settings or helper validation.
-* Encoder Preset, CAQ, and High Motion Quality Boost appear alongside the direct QVBR/GOP settings and the helper maps them to AMF `-quality`/`-aq_mode`/`-high_motion_quality_boost_enable` with always-on `-preanalysis 1`; async depth, B-frame depth, and tile layout do not appear. There is no ffmpeg-path or VAAPI-device setting: encoding uses the bundled AMF ffmpeg.
+* **FFmpeg Encode Options** is the only encoder-tuning control, with a **Test FFmpeg Options** button that runs the bundled ffmpeg option-name check. The helper passes the option string through to `av1_amf`; there is no ffmpeg-path or VAAPI-device setting.
 * Force-TPS on/off cases (`force-tps-on`, `force-tps-off`) still pass. Compare
   frame count and duration against the previous release before accepting a
   hook-priority change.

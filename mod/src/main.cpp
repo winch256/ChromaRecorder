@@ -25,12 +25,15 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <ctime>
+#include <fstream>
 #include <random>
+#include <thread>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -44,6 +47,8 @@
 #include "playtest.hpp"
 #endif
 #include "../../shared/protocol.hpp"
+#include "../../shared/ffmpeg_options.hpp"
+#include <windows.h>
 
 using namespace geode::prelude;
 using namespace chroma_recorder;
@@ -115,11 +120,25 @@ std::string sanitizeLevelName(std::string value) {
     return result;
 }
 
-uint32_t encoderPresetFromSetting(std::string const& value) {
-    if (value == "Speed") return static_cast<uint32_t>(protocol::EncoderPreset::Speed);
-    if (value == "Quality") return static_cast<uint32_t>(protocol::EncoderPreset::Quality);
-    if (value == "High Quality") return static_cast<uint32_t>(protocol::EncoderPreset::HighQuality);
-    return static_cast<uint32_t>(protocol::EncoderPreset::Balance);
+uint64_t makeRandomToken() {
+    // std::random_device may throw on some implementations; keep callers
+    // non-throwing by falling back to a mixed time/address seed.
+    try {
+        std::random_device random;
+        std::uniform_int_distribution<uint32_t> dist;
+        auto token = (static_cast<uint64_t>(dist(random)) << 32) | dist(random);
+        if (token != 0) return token;
+    } catch (...) {
+    }
+    auto now = static_cast<uint64_t>(
+        std::chrono::steady_clock::now().time_since_epoch().count()
+    );
+    auto t = static_cast<uint64_t>(std::time(nullptr));
+    auto mix = now ^ (t << 32) ^ (t >> 3) ^ reinterpret_cast<uintptr_t>(&now);
+    mix ^= mix >> 12;
+    mix ^= mix << 25;
+    mix ^= mix >> 27;
+    return mix * 2685821657736338717ULL;
 }
 
 uint32_t evenDimension(float value) {
@@ -164,6 +183,110 @@ bool isBackgroundMusicPlaying(bool& warned) {
 void notifyWineRequired() {
     notify("ChromaRecorder requires Wine/Bottles on Linux; native Windows is not supported",
            geode::NotificationIcon::Warning);
+}
+
+std::atomic<bool> s_optionsValidationRunning{false};
+
+void testFfmpegOptions() {
+    if (!isWineRuntime()) {
+        notifyWineRequired();
+        return;
+    }
+    if (s_optionsValidationRunning.exchange(true)) {
+        notify("FFmpeg option test is already running", geode::NotificationIcon::Info);
+        return;
+    }
+
+    auto fail = [](std::string const& message) {
+        s_optionsValidationRunning.store(false);
+        notify(message, geode::NotificationIcon::Error);
+    };
+
+    auto helperResult = toSandboxPath(
+        (Mod::get()->getResourcesDir() / "chromarecorder-helper").string()
+    );
+    if (helperResult.isErr()) {
+        fail("FFmpeg option test failed: helper path: " + helperResult.unwrapErr());
+        return;
+    }
+    auto ffmpegResult = toSandboxPath(
+        (Mod::get()->getResourcesDir() / "chromarecorder-ffmpeg").string()
+    );
+    if (ffmpegResult.isErr()) {
+        fail("FFmpeg option test failed: ffmpeg path: " + ffmpegResult.unwrapErr());
+        return;
+    }
+    auto amfResult = toSandboxPath(Mod::get()->getResourcesDir().string());
+    if (amfResult.isErr()) {
+        fail("FFmpeg option test failed: AMF runtime path: " + amfResult.unwrapErr());
+        return;
+    }
+
+    const uint64_t token = makeRandomToken();
+    const std::string fileName =
+        "chromarecorder-options-" + std::to_string(token) + ".result";
+    const std::string unixPath = "/tmp/" + fileName;
+    const std::string windowsPath = "Z:\\tmp\\" + fileName;
+    DeleteFileA(windowsPath.c_str());
+
+    LaunchInfo info;
+    info.helperPath = helperResult.unwrap();
+    info.ffmpegPath = ffmpegResult.unwrap();
+    info.amfDir = amfResult.unwrap();
+    info.token = token;
+    info.validateOnly = true;
+    info.encodeOptionsForValidation = stringSetting("ffmpeg-encode-options");
+    info.resultUnix = unixPath;
+    info.resultWindows = windowsPath;
+
+    std::string error;
+    if (!spawnHelper(info, error)) {
+        fail("FFmpeg option test could not launch helper: " + error);
+        return;
+    }
+
+    std::thread([windowsPath, token] {
+        std::string content;
+        bool found = false;
+        for (int attempt = 0; attempt < 240; ++attempt) {
+            std::ifstream file(windowsPath, std::ios::binary);
+            if (file) {
+                std::string line;
+                if (std::getline(file, line)) {
+                    if (line == "ok" || line == "error") {
+                        std::string rest((std::istreambuf_iterator<char>(file)),
+                                         std::istreambuf_iterator<char>());
+                        content = line;
+                        while (!rest.empty() &&
+                               (rest.back() == '\n' || rest.back() == '\r')) {
+                            rest.pop_back();
+                        }
+                        if (!rest.empty()) content += "\n" + rest;
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            Sleep(50);
+        }
+        DeleteFileA(windowsPath.c_str());
+        s_optionsValidationRunning.store(false);
+        if (!found) {
+            notify("FFmpeg option test timed out; check that the bundled helper can run",
+                   geode::NotificationIcon::Error);
+            return;
+        }
+        auto newline = content.find('\n');
+        std::string status = content.substr(0, newline);
+        std::string reason = newline == std::string::npos
+            ? std::string() : content.substr(newline + 1);
+        if (status == "ok") {
+            notify("FFmpeg options valid (option names checked)", geode::NotificationIcon::Success);
+        } else {
+            notify("FFmpeg options invalid: " + reason, geode::NotificationIcon::Error);
+        }
+        (void)token;
+    }).detach();
 }
 
 void startRecording() {
@@ -258,32 +381,9 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
         ? std::clamp<uint32_t>(*overrides.fps, 1, 120)
         : fps;
     settings.codec = 2; // AV1; argv-only (not a wire field)
-    auto quality = static_cast<uint32_t>(std::clamp<int64_t>(intSetting("qvbr-quality-level"), 1, 51));
-    settings.quality = overrides.quality
-        ? std::clamp<uint32_t>(*overrides.quality, 1, 51)
-        : quality;
-    settings.preset = std::clamp<uint32_t>(
-        overrides.preset.value_or(
-            encoderPresetFromSetting(stringSetting("encoder-preset"))
-        ),
-        static_cast<uint32_t>(protocol::EncoderPreset::Speed),
-        static_cast<uint32_t>(protocol::EncoderPreset::HighQuality)
+    settings.encodeOptions = overrides.encodeOptions.value_or(
+        stringSetting("ffmpeg-encode-options")
     );
-    settings.caq = overrides.caq.value_or(boolSetting("caq"));
-    settings.motionQualityBoost =
-        overrides.motionQualityBoost.value_or(boolSetting("motion-quality-boost"));
-    // Users choose seconds; the wire protocol carries frames for ffmpeg -g.
-    auto keyframeSeconds = std::clamp(
-        overrides.keyframeSeconds.value_or(doubleSetting("keyframe-seconds")), 0.5, 10.0
-    );
-    settings.gop = overrides.gop
-        ? std::clamp<uint32_t>(*overrides.gop, 1, 10000)
-        : std::min<uint32_t>(
-            10000,
-            std::max<uint32_t>(
-                1, static_cast<uint32_t>(std::lround(settings.fps * keyframeSeconds))
-            )
-        );
 
     auto queueDepth = static_cast<uint32_t>(
         std::clamp<int64_t>(intSetting("frame-queue-depth"), 1, 8)
@@ -325,6 +425,12 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
         if (!settings.pathError.empty()) settings.pathError += "; ";
         settings.pathError += std::string(label) + ": " + message;
     };
+    if (settings.encodeOptions.empty()) {
+        recordPathError("FFmpeg options", "encode options are empty");
+    } else if (settings.encodeOptions.size() > protocol::kEncodeOptionsCapacity) {
+        recordPathError("FFmpeg options",
+            "encode options exceed " + std::to_string(protocol::kEncodeOptionsCapacity) + " bytes");
+    }
 
     // Helper: the only supported copy is the one bundled in the .geode and
     // extracted to Mod::getResourcesDir(). There is no custom-path setting
@@ -364,28 +470,7 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
         geode::log::warn("Could not resolve diagnostics directory: {}", converted.unwrapErr());
     }
 
-    // std::random_device may throw on some implementations; keep recording
-    // startup non-throwing by falling back to a mixed time/address seed.
-    auto randomToken = []() -> uint64_t {
-        try {
-            std::random_device random;
-            std::uniform_int_distribution<uint32_t> dist;
-            auto token = (static_cast<uint64_t>(dist(random)) << 32) | dist(random);
-            if (token != 0) return token;
-        } catch (...) {
-        }
-        auto now = static_cast<uint64_t>(
-            std::chrono::steady_clock::now().time_since_epoch().count()
-        );
-        auto t = static_cast<uint64_t>(std::time(nullptr));
-        auto mix = now ^ (t << 32) ^ (t >> 3) ^ reinterpret_cast<uintptr_t>(&now);
-        // xorshift64* mix so a weak clock source still fills all bits.
-        mix ^= mix >> 12;
-        mix ^= mix << 25;
-        mix ^= mix >> 27;
-        return mix * 2685821657736338717ULL;
-    };
-    settings.token = randomToken();
+    settings.token = makeRandomToken();
     if (settings.token == 0) settings.token = 1;
 
     if (overrides.output) {
@@ -610,6 +695,15 @@ $on_mod(Loaded) {
             );
             return geode::ListenerResult::Propagate;
         })
+    );
+
+    s_recorderListeners.push_back(
+        ButtonSettingPressedEventV3(Mod::get(), "ffmpeg-encode-options-test")
+            .listen([](std::string_view buttonKey) {
+                if (buttonKey == "test") {
+                    geode::queueInMainThread([] { testFfmpegOptions(); });
+                }
+            })
     );
 
 #ifdef CHROMARECORDER_PLAYTEST

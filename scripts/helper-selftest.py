@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Protocol v14 self-test: synthetic NV12 video and float PCM on separate sockets."""
+"""Protocol v15 self-test: synthetic NV12 video and float PCM on separate sockets."""
 
 import argparse
 import array
@@ -11,7 +11,12 @@ import sys
 import time
 
 MAGIC = 0x57415231
-VERSION = 14
+VERSION = 15
+DEFAULT_ENCODE_OPTIONS = (
+    "-c:v av1_amf -usage transcoding -quality balanced -rc qvbr "
+    "-qvbr_quality_level 30 -preanalysis true -g 120 -aq_mode caq "
+    "-high_motion_quality_boost_enable 1"
+)
 CODEC_AV1 = 2
 FINAL_FRAME_INDEX = 0xFFFFFFFF
 RESET_FRAME_INDEX = 0xFFFFFFFE
@@ -21,9 +26,9 @@ PCM = 0
 AUDIO_RESET = 1
 AUDIO_FINAL = 2
 AUDIO_ABORT = 3
-# magic, version, token, width, height, fps, quality, gop, audio rate,
-# audio channels, preset, pre-encode(reserved off), caq, motion boost, reserved
-HANDSHAKE_FMT = "<IIQ" + "I" * 8 + "BBB1s"
+# magic, version, token, width, height, fps, audio rate, audio channels,
+# encode options length, encode options buffer (1024 bytes)
+HANDSHAKE_FMT = "<IIQ" + "I" * 6 + "1024s"
 AUDIO_HANDSHAKE_FMT = "<IIQ"  # magic, version, token
 FRAME_FMT = "<II"
 FINISH_REQUEST_FMT = "<IQ"  # frames, audio samples
@@ -108,7 +113,8 @@ def read_ack(sock: socket.socket, what: str) -> str:
         ACK_FMT, recv_exact(sock, struct.calcsize(ACK_FMT))
     )
     if accepted != 1:
-        raise SystemExit(f"helper rejected the {what} handshake")
+        reason = path[:path_length].decode("utf-8", "replace")
+        raise SystemExit(f"helper rejected the {what} handshake: {reason}")
     return path[:path_length].decode("utf-8", "replace")
 
 
@@ -122,11 +128,7 @@ def main() -> None:
     parser.add_argument("--height", type=int, default=360)
     parser.add_argument("--fps", type=int, default=60)
     parser.add_argument("--codec", type=int, default=CODEC_AV1)
-    parser.add_argument("--quality", type=int, default=23)
-    parser.add_argument("--gop", type=int, default=120)
-    parser.add_argument("--preset", type=int, default=1)
-    parser.add_argument("--caq", type=int, default=1)
-    parser.add_argument("--motion-quality-boost", type=int, default=1)
+    parser.add_argument("--encode-options", default=DEFAULT_ENCODE_OPTIONS)
     parser.add_argument("--frames", type=int, default=120)
     parser.add_argument("--audio-rate", type=int, default=48000)
     parser.add_argument("--audio-channels", type=int, default=2)
@@ -180,6 +182,9 @@ def main() -> None:
     if audio_enabled and not 1 <= audio_channels <= 8:
         raise SystemExit("audio channels must be between 1 and 8")
 
+    encode_options = args.encode_options.encode("utf-8")
+    if not 1 <= len(encode_options) <= 1024:
+        raise SystemExit("encode options must be 1-1024 bytes")
     handshake = struct.pack(
         HANDSHAKE_FMT,
         MAGIC,
@@ -188,17 +193,12 @@ def main() -> None:
         args.width,
         args.height,
         args.fps,
-        args.quality,
-        args.gop,
         audio_rate,
         audio_channels,
-        args.preset,
-        0,  # fixed off: AMF reports pre-encode incompatible with QVBR
-        args.caq,
-        args.motion_quality_boost,
-        b"\0",
+        len(encode_options),
+        encode_options.ljust(1024, b"\0"),
     )
-    assert len(handshake) == 52, len(handshake)
+    assert len(handshake) == 1064, len(handshake)
     assert struct.calcsize(FRAME_FMT) == 8
     assert struct.calcsize(AUDIO_HEADER_FMT) == 20
 

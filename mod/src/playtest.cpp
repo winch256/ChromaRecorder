@@ -187,24 +187,6 @@ std::optional<bool> jsonOptionalBool(matjson::Value const& parent, char const* k
     return value.unwrap();
 }
 
-std::optional<uint32_t> parseEncoderPreset(std::string const& text) {
-    if (text == "Speed") return static_cast<uint32_t>(protocol::EncoderPreset::Speed);
-    if (text == "Balance") return static_cast<uint32_t>(protocol::EncoderPreset::Balance);
-    if (text == "Quality") return static_cast<uint32_t>(protocol::EncoderPreset::Quality);
-    if (text == "High Quality") return static_cast<uint32_t>(protocol::EncoderPreset::HighQuality);
-    return std::nullopt;
-}
-
-std::string encoderPresetName(uint32_t preset) {
-    switch (static_cast<protocol::EncoderPreset>(preset)) {
-        case protocol::EncoderPreset::Speed: return "Speed";
-        case protocol::EncoderPreset::Balance: return "Balance";
-        case protocol::EncoderPreset::Quality: return "Quality";
-        case protocol::EncoderPreset::HighQuality: return "High Quality";
-    }
-    return std::to_string(preset);
-}
-
 std::optional<EndMode> parseEndMode(std::string const& text) {
     if (text == "stopAfterFrames") return EndMode::StopAfterFrames;
     if (text == "stopAfterSeconds") return EndMode::StopAfterSeconds;
@@ -244,11 +226,7 @@ void writeReport() {
         {"queueDepth", static_cast<int64_t>(g_state.settings.queueDepth)},
         {"forceTps", g_state.settings.forceTps},
         {"previewAtCaptureRate", g_state.settings.previewAtCaptureRate},
-        {"quality", static_cast<int64_t>(g_state.settings.quality)},
-        {"gop", static_cast<int64_t>(g_state.settings.gop)},
-        {"preset", encoderPresetName(g_state.settings.preset)},
-        {"caq", g_state.settings.caq},
-        {"motionQualityBoost", g_state.settings.motionQualityBoost},
+        {"encodeOptions", g_state.settings.encodeOptions},
     });
 
     auto outputs = matjson::Value::array();
@@ -529,19 +507,32 @@ bool parseJob(std::string const& text, Job& job, std::string& error) {
     auto record = jsonObject(root, "record");
     job.overrides.fps = static_cast<uint32_t>(
         std::clamp<int64_t>(jsonInt(record, "fps", 60), 1, 120));
-    job.overrides.quality = static_cast<uint32_t>(
-        std::clamp<int64_t>(jsonInt(record, "quality", 23), 1, 51));
-    auto presetText = jsonString(record, "preset", "Balance");
-    auto preset = parseEncoderPreset(presetText);
-    if (!preset) {
-        error = "unknown record.preset '" + presetText + "'";
-        return false;
+    if (record.isObject() && record.contains("encodeOptions")) {
+        job.overrides.encodeOptions = jsonString(record, "encodeOptions", "");
+    } else {
+        // Legacy playtest jobs still carry the removed structured encoder
+        // fields; translate them into the equivalent ffmpeg option string.
+        auto quality = std::clamp<int64_t>(jsonInt(record, "quality", 30), 1, 51);
+        auto gop = std::clamp<int64_t>(jsonInt(record, "gop", 120), 1, 10000);
+        auto presetText = jsonString(record, "preset", "Balance");
+        std::string preset = "balanced";
+        if (presetText == "Speed") preset = "speed";
+        else if (presetText == "Balance") preset = "balanced";
+        else if (presetText == "Quality") preset = "quality";
+        else if (presetText == "High Quality") preset = "high_quality";
+        else {
+            error = "unknown record.preset '" + presetText + "'";
+            return false;
+        }
+        std::string options =
+            "-c:v av1_amf -usage transcoding -quality " + preset +
+            " -rc qvbr -qvbr_quality_level " + std::to_string(quality) +
+            " -preanalysis true -g " + std::to_string(gop) +
+            " -aq_mode " + (jsonBool(record, "caq", true) ? "caq" : "none") +
+            " -high_motion_quality_boost_enable " +
+            (jsonBool(record, "motionQualityBoost", true) ? "1" : "0");
+        job.overrides.encodeOptions = std::move(options);
     }
-    job.overrides.preset = *preset;
-    job.overrides.caq = jsonBool(record, "caq", true);
-    job.overrides.motionQualityBoost = jsonBool(record, "motionQualityBoost", true);
-    job.overrides.gop = static_cast<uint32_t>(
-        std::clamp<int64_t>(jsonInt(record, "gop", 120), 1, 10000));
     job.overrides.queueDepth = static_cast<uint32_t>(
         std::clamp<int64_t>(jsonInt(record, "queueDepth", 3), 1, 8));
     job.overrides.audioEnabled = jsonBool(record, "audio", true);

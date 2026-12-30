@@ -26,11 +26,7 @@ struct StreamSettings {
     uint32_t height = 0;
     uint32_t fps = 60;
     uint32_t codec = 2; // AV1; argv-only (not a wire field)
-    uint32_t quality = 23; // AMF QVBR quality level, 1-51
-    uint32_t gop = 120;
-    uint32_t preset = static_cast<uint32_t>(protocol::EncoderPreset::Balance);
-    bool caq = true;
-    bool motionQualityBoost = true;
+    std::string encodeOptions;      // ffmpeg encoder option tokens for av1_amf
     uint32_t audioSampleRate = 0;   // 0 disables the audio input
     uint32_t audioChannels = 0;
     uint16_t port = 27183;

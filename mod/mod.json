@@ -114,50 +114,18 @@
       "type": "title",
       "name": "AV1 Encoding"
     },
-    "qvbr-quality-level": {
-      "type": "int",
-      "name": "QVBR Quality Level",
-      "description": "AMF QVBR quality level 1-51 (default 23). Higher means better quality and larger files. Rate control is always QVBR with Pre-Analysis on.",
-      "default": 23,
-      "min": 1,
-      "max": 51,
-      "control": {
-        "slider": true
-      }
-    },
-    "encoder-preset": {
+    "ffmpeg-encode-options": {
       "type": "string",
-      "name": "Encoder Preset",
-      "description": "Encoder speed/quality tradeoff",
-      "default": "Balance",
-      "one-of": [
-        "Speed",
-        "Balance",
-        "Quality",
-        "High Quality"
-      ]
+      "name": "FFmpeg Encode Options",
+      "description": "Flags passed to the bundled ffmpeg av1_amf encoder, as -option value pairs. Defaults to -c:v av1_amf -usage transcoding -quality balanced -rc qvbr -qvbr_quality_level 30 -preanalysis true -g 120 -aq_mode caq -high_motion_quality_boost_enable 1. Edit or remove flags to override the defaults; -c:v av1_amf is required. Use Test FFmpeg Options to check option names before recording.",
+      "default": "-c:v av1_amf -usage transcoding -quality balanced -rc qvbr -qvbr_quality_level 30 -preanalysis true -g 120 -aq_mode caq -high_motion_quality_boost_enable 1"
     },
-    "caq": {
-      "type": "bool",
-      "name": "CAQ (Content Adaptive Quantization)",
-      "description": "Enables content adaptive quantization (-aq_mode caq).",
-      "default": true
-    },
-    "motion-quality-boost": {
-      "type": "bool",
-      "name": "High Motion Quality Boost",
-      "description": "Improves quality in high-motion scenes at some encoder speed cost (-high_motion_quality_boost_enable).",
-      "default": true
-    },
-    "keyframe-seconds": {
-      "type": "float",
-      "name": "Keyframe Interval (seconds)",
-      "description": "Shorter intervals are easier to seek and edit; longer intervals reduce file size.",
-      "default": 2.0,
-      "min": 0.5,
-      "max": 10.0,
-      "control": {
-        "slider": true
+    "ffmpeg-encode-options-test": {
+      "type": "button",
+      "name": "Test FFmpeg Options",
+      "description": "Runs the bundled ffmpeg's av1_amf option-name check on the saved FFmpeg Encode Options. This checks flag names and -c:v av1_amf only, not value ranges or an actual encode.",
+      "buttons": {
+        "test": "Test options"
       }
     },
     "buffer-title": {

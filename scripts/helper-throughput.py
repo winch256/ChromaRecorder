@@ -34,14 +34,19 @@ import sys
 import time
 
 MAGIC = 0x57415231
-VERSION = 14
+VERSION = 15
+DEFAULT_ENCODE_OPTIONS = (
+    "-c:v av1_amf -usage transcoding -quality balanced -rc qvbr "
+    "-qvbr_quality_level 30 -preanalysis true -g 120 -aq_mode caq "
+    "-high_motion_quality_boost_enable 1"
+)
 CODEC_AV1 = 2
 FINAL_FRAME_INDEX = 0xFFFFFFFF
 STATUS_MAGIC = 0x57415354
 
-# magic, version, token, width, height, fps, quality, gop, audio rate,
-# audio channels, preset, pre-encode(reserved off), caq, motion boost, reserved
-HANDSHAKE_FMT = "<IIQ" + "I" * 8 + "BBB1s"
+# magic, version, token, width, height, fps, audio rate, audio channels,
+# encode options length, encode options buffer (1024 bytes)
+HANDSHAKE_FMT = "<IIQ" + "I" * 6 + "1024s"
 FRAME_FMT = "<II"
 FINISH_REQUEST_FMT = "<IQ"
 ACK_FMT = "<B3sI1024s"
@@ -163,11 +168,7 @@ def main() -> int:
     parser.add_argument("--height", type=int, default=2160)
     parser.add_argument("--fps", type=int, default=60)
     parser.add_argument("--frames", type=int, default=240)
-    parser.add_argument("--quality", type=int, default=23)
-    parser.add_argument("--gop", type=int, default=120)
-    parser.add_argument("--preset", type=int, default=1)
-    parser.add_argument("--caq", type=int, default=1)
-    parser.add_argument("--motion-quality-boost", type=int, default=1)
+    parser.add_argument("--encode-options", default=DEFAULT_ENCODE_OPTIONS)
     parser.add_argument("--pattern", choices=["stripes", "noise", "zero"], default="stripes")
     parser.add_argument("--workdir", default=None,
                         help="where the temporary output/log files are kept "
@@ -231,10 +232,6 @@ def main() -> int:
         "--token", str(args.token),
         "--width", str(args.width), "--height", str(args.height),
         "--fps", str(args.fps), "--codec", str(CODEC_AV1),
-        "--quality", str(args.quality), "--gop", str(args.gop),
-        "--preset", str(args.preset),
-        "--caq", str(args.caq),
-        "--motion-quality-boost", str(args.motion_quality_boost),
         "--output", output, "--ffmpeg", args.ffmpeg,
         "--log", helper_log, "--debug-timing",
     ]
@@ -249,14 +246,15 @@ def main() -> int:
     proc = subprocess.Popen(helper_cmd, stdout=log_handle, stderr=subprocess.STDOUT)
     try:
         sock = connect_with_retry(port, min(args.timeout, 30.0))
+        encode_options = args.encode_options.encode("utf-8")
+        if not 1 <= len(encode_options) <= 1024:
+            raise SystemExit("encode options must be 1-1024 bytes")
         handshake = struct.pack(
             HANDSHAKE_FMT,
             MAGIC, VERSION, args.token,
             args.width, args.height, args.fps,
-            args.quality, args.gop,
             0, 0,  # audio disabled so the harness measures video only
-            args.preset, 0, args.caq,
-            args.motion_quality_boost, b"\0",
+            len(encode_options), encode_options.ljust(1024, b"\0"),
         )
         sock.sendall(handshake)
         accepted, _, path_length, ack_path = struct.unpack(

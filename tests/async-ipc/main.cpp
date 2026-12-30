@@ -13,6 +13,7 @@
 
 #include "ipc.hpp"
 #include "protocol.hpp"
+#include "ffmpeg_options.hpp"
 
 #include <arc/runtime/Runtime.hpp>
 #include <qsox/BaseSocket.hpp>
@@ -360,7 +361,7 @@ void testVideoIpc(arc::Runtime& runtime) {
     settings.height = 360;
     settings.fps = 60;
     settings.codec = 2; // AV1; argv-only (not a wire field)
-    settings.quality = 23;
+    settings.encodeOptions = ffmpeg_options::kDefaultEncodeOptions;
     settings.token = 0x1122334455667788ull;
     settings.port = server.port();
     settings.output = "/tmp/opencode/async-ipc-test/video.mp4";

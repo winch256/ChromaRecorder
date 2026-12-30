@@ -12,7 +12,8 @@
 namespace chroma_recorder::protocol {
 
 constexpr uint32_t kMagic = 0x57415231;        // "WAR1"
-constexpr uint32_t kVersion = 14;              // v14: QVBR quality level, caq, motion-quality boost (see docs/PROTOCOL.md)
+constexpr uint32_t kVersion = 15;              // v15: free-form ffmpeg encode options (see docs/PROTOCOL.md)
+constexpr uint32_t kEncodeOptionsCapacity = 1024;
 constexpr uint8_t kAckAccepted = 1;
 constexpr uint8_t kAckRejected = 0;
 constexpr uint32_t kFinalFrameIndex = 0xFFFFFFFFu;
@@ -32,13 +33,6 @@ enum class AudioMessageType : uint32_t {
     Abort = 3,  // discard the whole session
 };
 
-enum class EncoderPreset : uint32_t {
-    Speed = 0,
-    Balance = 1,
-    Quality = 2,
-    HighQuality = 3,
-};
-
 #pragma pack(push, 1)
 struct Handshake {
     uint32_t magic = kMagic;
@@ -47,17 +41,12 @@ struct Handshake {
     uint32_t width = 0;
     uint32_t height = 0;
     uint32_t fps = 0;
-    uint32_t quality = 23;        // AMF QVBR quality level (-qvbr_quality_level), 1-51
-    uint32_t gop = 120;           // -g, derived from output FPS + keyframe seconds
     uint32_t audioSampleRate = 0; // 0 disables audio; otherwise PCM sample rate
     uint32_t audioChannels = 0;   // 2 when audio is enabled
-    uint32_t preset = static_cast<uint32_t>(EncoderPreset::Balance);
-    uint8_t reservedPreEncode = 0; // reserved, fixed zero for wire-layout compatibility
-    uint8_t caq = 1;              // 0/1; content adaptive quantization (-aq_mode caq/none)
-    uint8_t motionQualityBoost = 1; // 0/1; -high_motion_quality_boost_enable
-    uint8_t reserved[1] = {};
+    uint32_t encodeOptionsLength = 0; // bytes used in encodeOptions, 1..kEncodeOptionsCapacity
+    char encodeOptions[kEncodeOptionsCapacity] = {}; // ffmpeg encoder option tokens
 };
-static_assert(sizeof(Handshake) == 52, "Handshake must be exactly 52 bytes");
+static_assert(sizeof(Handshake) == 1064, "Handshake must be exactly 1064 bytes");
 
 struct FrameHeader {
     uint32_t size = 0;

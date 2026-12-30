@@ -45,20 +45,6 @@ double elapsedMs(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
 
-std::string presetName(uint32_t preset) {
-    switch (static_cast<protocol::EncoderPreset>(preset)) {
-        case protocol::EncoderPreset::Speed: return "Speed";
-        case protocol::EncoderPreset::Balance: return "Balance";
-        case protocol::EncoderPreset::Quality: return "Quality";
-        case protocol::EncoderPreset::HighQuality: return "High Quality";
-    }
-    return std::to_string(preset);
-}
-
-char const* onOff(bool value) {
-    return value ? "on" : "off";
-}
-
 /// Sets a boolean for exactly the lifetime of a capture call. The visit hooks
 /// read this to distinguish the offscreen FBO render from the normal on-screen
 /// render; a scope guard guarantees it is cleared even on an early return.
@@ -1726,11 +1712,6 @@ arc::Future<> Recorder::runLifecycleAsync(std::shared_ptr<Session> session) {
     launch.height = session->settings.height;
     launch.fps = session->settings.fps;
     launch.codec = session->settings.codec;
-    launch.quality = session->settings.quality;
-    launch.gop = session->settings.gop;
-    launch.preset = session->settings.preset;
-    launch.caq = session->settings.caq;
-    launch.motionQualityBoost = session->settings.motionQualityBoost;
     launch.debugTiming = session->settings.debugTiming;
 
     std::string error;
@@ -1810,13 +1791,10 @@ arc::Future<> Recorder::runLifecycleAsync(std::shared_ptr<Session> session) {
 
     session->startupTotalMs = elapsedMs(session->startBegin);
     geode::log::info(
-        "Recording started: {}x{}@{} -> {} (AV1 QVBR level {}, gop {}, preset {}, pre-analysis on, "
-        "caq {}, motion boost {}, frame queue {}, audio {}, readback {}, format {})",
+        "Recording started: {}x{}@{} -> {} (av1_amf encode options: {}, frame queue {}, "
+        "audio {}, readback {}, format {})",
         session->settings.width, session->settings.height, session->settings.fps,
-        session->settings.output, session->settings.quality, session->settings.gop,
-        presetName(session->settings.preset),
-        onOff(session->settings.caq),
-        onOff(session->settings.motionQualityBoost),
+        session->settings.output, session->settings.encodeOptions,
         session->settings.queueDepth,
         session->settings.audioSampleRate
             ? std::to_string(session->settings.audioSampleRate) + " Hz/" +
@@ -1963,13 +1941,10 @@ bool Recorder::start(RecorderSettings settings, std::string& error) {
     session->startupSetupMs = elapsedMs(setupBegin);
 
     geode::log::info(
-        "Recording requested: {}x{}@{} -> {} (AV1 QVBR level {}, gop {}, preset {}, pre-analysis on, "
-        "caq {}, motion boost {}, frame queue {}, audio {}, readback {}, format {})",
+        "Recording requested: {}x{}@{} -> {} (av1_amf encode options: {}, frame queue {}, "
+        "audio {}, readback {}, format {})",
         session->settings.width, session->settings.height, session->settings.fps,
-        session->settings.output, session->settings.quality, session->settings.gop,
-        presetName(session->settings.preset),
-        onOff(session->settings.caq),
-        onOff(session->settings.motionQualityBoost),
+        session->settings.output, session->settings.encodeOptions,
         session->settings.queueDepth,
         session->settings.audioSampleRate
             ? std::to_string(session->settings.audioSampleRate) + " Hz/" +

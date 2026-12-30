@@ -92,10 +92,16 @@ HELPER_LOG=""
 pass() { echo "PASS $1"; PASS=$((PASS + 1)); }
 fail() { echo "FAIL $1${2:+ ($2)}"; FAIL=$((FAIL + 1)); }
 
-# Shared by launch_helper and run_client so both sides send the same encoder
-# settings. The default is Balance + CAQ + motion boost; QVBR
-# rate control and Pre-Analysis are always on in the helper.
-ENCODER_ARGS=(--preset 1 --caq 1 --motion-quality-boost 1)
+# Shared by launch_helper and run_client so both sides send the same encode
+# options. The defaults mirror the mod setting: Balance + CAQ + motion boost,
+# QVBR level 30, pre-analysis on, gop 120.
+ENCODER_PRESET=balanced
+ENCODER_CAQ=caq
+ENCODER_BOOST=1
+make_encode_options() {
+    local quality=$1 gop=$2
+    printf '%s' "-c:v av1_amf -usage transcoding -quality ${ENCODER_PRESET} -rc qvbr -qvbr_quality_level ${quality} -preanalysis true -g ${gop} -aq_mode ${ENCODER_CAQ} -high_motion_quality_boost_enable ${ENCODER_BOOST}"
+}
 
 # Ask the kernel for two unused loopback ports. The sockets close when Python
 # exits; the tiny bind race is acceptable for a local test matrix.
@@ -121,8 +127,6 @@ launch_helper() {
     "${HELPER_CMD[@]}" \
         --port "$PORT" --audio-port "$AUDIO_PORT" --token 123456789 \
         --width "$width" --height "$height" --fps 60 --codec 2 \
-        --quality "$quality" --gop "$gop" \
-        "${ENCODER_ARGS[@]}" \
         --output "$out" --diagnostics-dir "$DIAGDIR" --ffmpeg "$FFMPEG_PATH" \
         --amf-dir "$AMF_DIR" --debug-timing "$@" \
         >"$HELPER_LOG" 2>&1 &
@@ -135,8 +139,7 @@ run_client() {
     python3 "$HERE/helper-selftest.py" \
         --port "$PORT" --audio-port "$AUDIO_PORT" --token 123456789 \
         --width "$width" --height "$height" --fps 60 --codec 2 \
-        --quality "$quality" --gop "$gop" \
-        "${ENCODER_ARGS[@]}" \
+        --encode-options "$(make_encode_options "$quality" "$gop")" \
         --frames "$frames" --audio-rate 48000 --audio-channels 2 \
         --output "$out" "$@"
 }
@@ -233,24 +236,31 @@ run_success_case "extreme-high" 120 640 360 120 51 600
 
 run_encoder_case() {
     local name=$1 expected=$2 width=$3 height=$4 frames=$5 quality=$6 gop=$7
-    local preset=$8 caq=${9} boost=${10} marker=${11}
-    ENCODER_ARGS=(--preset "$preset" --caq "$caq" --motion-quality-boost "$boost")
+    local preset=$8 caq=${9} boost=${10}
+    case "$preset" in
+        0) ENCODER_PRESET=speed ;;
+        1) ENCODER_PRESET=balanced ;;
+        2) ENCODER_PRESET=quality ;;
+        3) ENCODER_PRESET=high_quality ;;
+    esac
+    if [ "$caq" = "1" ]; then ENCODER_CAQ=caq; else ENCODER_CAQ=none; fi
+    ENCODER_BOOST=$boost
     run_success_case "$name" "$expected" "$width" "$height" "$frames" "$quality" "$gop" --no-audio
+    local marker
+    marker="$(make_encode_options "$quality" "$gop")"
     if grep -qF "$marker" "$HELPER_LOG" 2>/dev/null; then
         pass "$name-encoder-settings"
     else
         fail "$name-encoder-settings" "missing '$marker' in $HELPER_LOG"
     fi
-    ENCODER_ARGS=(--preset 1 --caq 1 --motion-quality-boost 1)
+    ENCODER_PRESET=balanced
+    ENCODER_CAQ=caq
+    ENCODER_BOOST=1
 }
-run_encoder_case "encoder-speed" 30 640 360 30 20 120 0 0 0 \
-    "preset Speed, pre-analysis on, caq off, motion boost off"
-run_encoder_case "encoder-balance" 30 640 360 30 20 120 1 1 1 \
-    "preset Balance, pre-analysis on, caq on, motion boost on"
-run_encoder_case "encoder-quality" 30 640 360 30 20 120 2 1 1 \
-    "preset Quality, pre-analysis on, caq on, motion boost on"
-run_encoder_case "encoder-high" 30 640 360 30 20 120 3 0 1 \
-    "preset High Quality, pre-analysis on, caq off, motion boost on"
+run_encoder_case "encoder-speed" 30 640 360 30 20 120 0 0 0
+run_encoder_case "encoder-balance" 30 640 360 30 20 120 1 1 1
+run_encoder_case "encoder-quality" 30 640 360 30 20 120 2 1 1
+run_encoder_case "encoder-high" 30 640 360 30 20 120 3 0 1
 
 # --- Explicit abort: no artifacts ------------------------------------------
 ABORT_OUT="$OUTDIR/abort-$STAMP.mp4"
@@ -365,7 +375,6 @@ rm -f "$BAD_TEMP_FILE"
 VALID_CLI_ARGS=(
     --port 27183 --audio-port 27184 --token 123456789
     --width 640 --height 360 --fps 60 --codec 2
-    --quality 20 --gop 120 --preset 1 --caq 1 --motion-quality-boost 1
     --output "$OUTDIR/invalid-$STAMP.mp4"
 )
 reject_invalid_cli() {
@@ -379,15 +388,27 @@ reject_invalid_cli() {
         fail "$name" "helper exit $code (expected 2)"
     fi
 }
-for BAD_QUALITY in 0 52; do
-    reject_invalid_cli "invalid-quality-$BAD_QUALITY-rejected" \
-        --quality "$BAD_QUALITY"
-done
-for BAD_PRESET in -1 4; do
-    reject_invalid_cli "invalid-preset-$BAD_PRESET-rejected" --preset "$BAD_PRESET"
-done
 reject_invalid_cli "unknown-argument-rejected" --unknown-option
 reject_invalid_cli "non-numeric-width-rejected" --width 640x
+
+# --- Option-name validation mode --------------------------------------------
+VALIDATE_RESULT="$OUTDIR/validate-$STAMP.result"
+run_validation() {
+    local name=$1 options=$2 expected=$3
+    rm -f "$VALIDATE_RESULT"
+    timeout 10 "${HELPER_CMD[@]}" --validate-options "$options" \
+        --result-file "$VALIDATE_RESULT" --ffmpeg "$FFMPEG_PATH" \
+        --amf-dir "$AMF_DIR" >/dev/null 2>&1
+    if [ -f "$VALIDATE_RESULT" ] && grep -q "^${expected}$" "$VALIDATE_RESULT"; then
+        pass "$name"
+    else
+        fail "$name" "result: $(cat "$VALIDATE_RESULT" 2>/dev/null | tr '\n' ' ')"
+    fi
+}
+run_validation "validate-default-options" "$(make_encode_options 30 120)" ok
+run_validation "validate-unknown-option" "-c:v av1_amf -bogus_flag 1" error
+run_validation "validate-missing-codec" "-quality balanced" error
+rm -f "$VALIDATE_RESULT"
 
 # --- No RAM leftovers ------------------------------------------------------
 LEFTOVERS="$(ls /dev/shm/chromarecorder-* 2>/dev/null || true)"

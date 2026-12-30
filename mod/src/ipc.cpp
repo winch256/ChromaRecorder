@@ -13,6 +13,7 @@
 #include <arc/runtime/Runtime.hpp>
 #include <qsox/BaseSocket.hpp>
 
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -110,14 +111,16 @@ arc::Future<arc::Result<>> AsyncIpc::connect(StreamSettings const& settings,
     handshake.width = settings.width;
     handshake.height = settings.height;
     handshake.fps = settings.fps;
-    handshake.quality = settings.quality;
-    handshake.gop = settings.gop;
-    handshake.preset = settings.preset;
-    handshake.reservedPreEncode = 0;
-    handshake.caq = settings.caq ? 1 : 0;
-    handshake.motionQualityBoost = settings.motionQualityBoost ? 1 : 0;
     handshake.audioSampleRate = settings.audioSampleRate;
     handshake.audioChannels = settings.audioChannels;
+    if (settings.encodeOptions.empty() ||
+        settings.encodeOptions.size() > sizeof(handshake.encodeOptions)) {
+        co_return arc::Err("FFmpeg encode options are empty or too long");
+    }
+    handshake.encodeOptionsLength =
+        static_cast<uint32_t>(settings.encodeOptions.size());
+    std::memcpy(handshake.encodeOptions, settings.encodeOptions.data(),
+                settings.encodeOptions.size());
 
     if (auto sent = co_await sendAll(&handshake, sizeof(handshake)); !sent) {
         if (cancelled()) co_return cancelError();
@@ -133,8 +136,15 @@ arc::Future<arc::Result<>> AsyncIpc::connect(StreamSettings const& settings,
     }
     if (ack.accepted != kAckAccepted || ack.pathLength == 0 ||
         ack.pathLength > sizeof(ack.path)) {
+        std::string reason;
+        if (ack.accepted != kAckAccepted && ack.pathLength > 0 &&
+            ack.pathLength <= sizeof(ack.path)) {
+            reason.assign(ack.path, ack.pathLength);
+        }
         close();
-        co_return arc::Err(std::string("helper rejected the handshake"));
+        co_return arc::Err(
+            std::string("helper rejected the handshake") +
+            (reason.empty() ? std::string() : ": " + reason));
     }
     m_outputPath.assign(ack.path, ack.pathLength);
 

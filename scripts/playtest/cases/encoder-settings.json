@@ -34,7 +34,7 @@
     "expectedFrames": 120,
     "frameTolerance": 5,
     "helperLogMarkers": [
-      "preset Quality, pre-analysis on, caq on, motion boost off"
+      "-quality quality -rc qvbr -qvbr_quality_level 20 -preanalysis true -g 120 -aq_mode caq -high_motion_quality_boost_enable 0"
     ],
     "logMarkers": [
       "PLAYTEST stopping reason=stopAfterFrames"

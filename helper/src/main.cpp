@@ -9,6 +9,7 @@
 // bundled ffmpeg, which encodes AV1 with AMD's AMF runtime (av1_amf).
 
 #include "../../shared/protocol.hpp"
+#include "../../shared/ffmpeg_options.hpp"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -24,6 +25,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <sys/select.h>
@@ -37,6 +39,7 @@
 namespace {
 
 using namespace chroma_recorder::protocol;
+namespace ffmpeg_options = chroma_recorder::ffmpeg_options;
 
 // Async-signal-safe cancellation flag. readExact() checks it between syscalls,
 // and the signal handlers are installed without SA_RESTART so a blocked read or
@@ -73,11 +76,6 @@ struct Options {
     uint32_t height = 0;
     uint32_t fps = 60;
     uint32_t codec = 2; // AV1; argv-only (not a wire field)
-    uint32_t quality = 23;       // AMF QVBR quality level, 1-51
-    uint32_t gop = 120;          // -g
-    uint32_t preset = static_cast<uint32_t>(EncoderPreset::Balance);
-    bool caq = true;
-    bool motionQualityBoost = true;
     std::string output;
     std::string tempDir = "/dev/shm";
     std::string diagnosticsDir;
@@ -92,6 +90,11 @@ struct Options {
     bool debugTiming = false;
     int watchdogSeconds = 30; // post-connection quiet-period abort; 0 disables
     bool testFailRestart = false; // test-only fault injection for the reset path
+    // Validation-only mode: check the option string's names against the
+    // bundled ffmpeg's av1_amf help and write ok/error to resultFile.
+    bool validateOnly = false;
+    std::string validateOptions;
+    std::string resultFile;
 };
 
 using SteadyClock = std::chrono::steady_clock;
@@ -154,31 +157,6 @@ std::string errorMessage(const std::string& what) {
     return what + ": " + std::strerror(errno);
 }
 
-std::string presetName(uint32_t preset) {
-    switch (static_cast<EncoderPreset>(preset)) {
-        case EncoderPreset::Speed: return "Speed";
-        case EncoderPreset::Balance: return "Balance";
-        case EncoderPreset::Quality: return "Quality";
-        case EncoderPreset::HighQuality: return "High Quality";
-    }
-    return std::to_string(preset);
-}
-
-std::string onOff(bool enabled) {
-    return enabled ? "on" : "off";
-}
-
-/// Maps the semantic preset to ffmpeg av1_amf's -quality value.
-std::string amfQualityPreset(uint32_t preset) {
-    switch (static_cast<EncoderPreset>(preset)) {
-        case EncoderPreset::Speed: return "speed";
-        case EncoderPreset::Balance: return "balanced";
-        case EncoderPreset::Quality: return "quality";
-        case EncoderPreset::HighQuality: return "high_quality";
-    }
-    return "balanced";
-}
-
 /// Sets LD_LIBRARY_PATH for an ffmpeg child so FFmpeg's dlopen of
 /// libamfrt64.so.1 (and AMF's own load of libamdenc64.so next to it) finds
 /// the bundled runtime. Falls back to the ffmpeg binary's directory when
@@ -194,6 +172,131 @@ void prependAmfDirToLibraryPath(const Options& opt) {
     std::string value = dir;
     if (existing && *existing) value += ":" + std::string(existing);
     ::setenv("LD_LIBRARY_PATH", value.c_str(), 1);
+}
+
+/// Runs the bundled ffmpeg's encoder help and collects the av1_amf private
+/// option names. Generic codec options used by the default string are added
+/// explicitly because they are not printed in the encoder help.
+bool loadEncoderOptionNames(const Options& opt, std::set<std::string>& names,
+                            std::string& error) {
+    names.clear();
+    int pipeFd[2];
+    if (::pipe(pipeFd) < 0) {
+        error = errorMessage("pipe");
+        return false;
+    }
+    pid_t child = ::fork();
+    if (child < 0) {
+        error = errorMessage("fork");
+        ::close(pipeFd[0]);
+        ::close(pipeFd[1]);
+        return false;
+    }
+    if (child == 0) {
+        ::close(pipeFd[0]);
+        ::dup2(pipeFd[1], STDOUT_FILENO);
+        ::dup2(pipeFd[1], STDERR_FILENO);
+        if (pipeFd[1] != STDOUT_FILENO && pipeFd[1] != STDERR_FILENO) ::close(pipeFd[1]);
+        prependAmfDirToLibraryPath(opt);
+        std::vector<std::string> args = {
+            opt.ffmpeg, "-hide_banner", "-h", "encoder=av1_amf",
+        };
+        std::vector<char*> argv;
+        for (auto& arg : args) argv.push_back(arg.data());
+        argv.push_back(nullptr);
+        ::execvp(opt.ffmpeg.c_str(), argv.data());
+        std::fprintf(stderr, "execvp failed: %s\n", std::strerror(errno));
+        ::_exit(127);
+    }
+
+    ::close(pipeFd[1]);
+    std::string output;
+    char buffer[4096];
+    for (;;) {
+        ssize_t got = ::read(pipeFd[0], buffer, sizeof(buffer));
+        if (got > 0) {
+            output.append(buffer, static_cast<size_t>(got));
+            continue;
+        }
+        if (got < 0 && errno == EINTR) continue;
+        break;
+    }
+    ::close(pipeFd[0]);
+    int status = 0;
+    while (::waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        error = "could not query bundled ffmpeg encoder options (exit " +
+                std::to_string(WIFEXITED(status) ? WEXITSTATUS(status) : -1) + ")";
+        return false;
+    }
+
+    std::size_t lineStart = 0;
+    while (lineStart < output.size()) {
+        std::size_t lineEnd = output.find('\n', lineStart);
+        if (lineEnd == std::string::npos) lineEnd = output.size();
+        std::string line = output.substr(lineStart, lineEnd - lineStart);
+        lineStart = lineEnd + 1;
+        std::size_t pos = line.find_first_not_of(" \t");
+        if (pos == std::string::npos || line[pos] != '-') continue;
+        ++pos;
+        std::size_t nameEnd = pos;
+        while (nameEnd < line.size() &&
+               line[nameEnd] != ' ' && line[nameEnd] != '\t' && line[nameEnd] != '=') {
+            ++nameEnd;
+        }
+        if (nameEnd > pos) names.insert(line.substr(pos, nameEnd - pos));
+    }
+    // ffmpeg's private encoder list omits generic options and the codec
+    // selector; those are part of the supported encode command line.
+    names.insert("c:v");
+    names.insert("g");
+    if (names.size() <= 2) {
+        error = "bundled ffmpeg did not report any av1_amf options";
+        return false;
+    }
+    return true;
+}
+
+bool writeValidationResult(const std::string& path, bool ok, const std::string& message) {
+    namespace fs = std::filesystem;
+    std::string sanitized = message;
+    for (char& c : sanitized) {
+        if (c == '\n' || c == '\r') c = ' ';
+    }
+    const std::string temp = path + ".tmp";
+    {
+        std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+        if (!file) return false;
+        file << (ok ? "ok\n" : "error\n") << sanitized << '\n';
+        file.flush();
+        if (!file) return false;
+    }
+    std::error_code ec;
+    fs::rename(temp, path, ec);
+    if (ec) {
+        fs::remove(temp, ec);
+        return false;
+    }
+    return true;
+}
+
+int runOptionsValidation(const Options& opt) {
+    std::set<std::string> names;
+    std::string error;
+    if (!loadEncoderOptionNames(opt, names, error)) {
+        writeValidationResult(opt.resultFile, false, error);
+        return 0;
+    }
+    std::vector<std::string> tokens;
+    std::string tokenError;
+    bool ok = ffmpeg_options::tokenize(opt.validateOptions, tokens, tokenError);
+    if (ok) ok = ffmpeg_options::validate(opt.validateOptions, names, tokens, error);
+    else error = tokenError;
+    if (!writeValidationResult(opt.resultFile, ok, ok ? "" : error)) {
+        logLine("error", "cannot write validation result: " + opt.resultFile);
+        return 1;
+    }
+    return 0;
 }
 
 bool parseUnsignedOption(char const* text, uint64_t minValue, uint64_t maxValue,
@@ -252,31 +355,13 @@ bool parseArgs(int argc, char** argv, Options& out) {
             uint64_t value = 0;
             if (!parseUnsignedOption(argv[i], 2, 2, value)) return false;
             out.codec = static_cast<uint32_t>(value);
-        } else if (key == "--quality") {
+        } else if (key == "--validate-options") {
             if (!next(i)) return false;
-            uint64_t value = 0;
-            if (!parseUnsignedOption(argv[i], 1, 51, value)) return false;
-            out.quality = static_cast<uint32_t>(value);
-        } else if (key == "--gop") {
+            out.validateOnly = true;
+            out.validateOptions = argv[i];
+        } else if (key == "--result-file") {
             if (!next(i)) return false;
-            uint64_t value = 0;
-            if (!parseUnsignedOption(argv[i], 1, 10000, value)) return false;
-            out.gop = static_cast<uint32_t>(value);
-        } else if (key == "--preset") {
-            if (!next(i)) return false;
-            uint64_t value = 0;
-            if (!parseUnsignedOption(argv[i], 0, 3, value)) return false;
-            out.preset = static_cast<uint32_t>(value);
-        } else if (key == "--caq") {
-            if (!next(i)) return false;
-            uint64_t value = 0;
-            if (!parseUnsignedOption(argv[i], 0, 1, value)) return false;
-            out.caq = value != 0;
-        } else if (key == "--motion-quality-boost") {
-            if (!next(i)) return false;
-            uint64_t value = 0;
-            if (!parseUnsignedOption(argv[i], 0, 1, value)) return false;
-            out.motionQualityBoost = value != 0;
+            out.resultFile = argv[i];
         } else if (key == "--output") {
             if (!next(i)) return false;
             out.output = argv[i];
@@ -307,19 +392,16 @@ bool parseArgs(int argc, char** argv, Options& out) {
         } else if (key == "--help") {
             std::fprintf(stderr,
                 "usage: chromarecorder-helper --port N --audio-port N --token N "
-                "--width N --height N --fps N --quality N --gop N --output PATH "
-                "[--preset N] [--caq 0|1] [--motion-quality-boost 0|1] "
+                "--width N --height N --fps N --output PATH "
                 "[--temp-dir DIR] [--diagnostics-dir DIR] [--codec N] [--ffmpeg PATH] [--amf-dir DIR] "
                 "[--debug-timing] [--watchdog-seconds N] [--log PATH]\n"
+                "       chromarecorder-helper --validate-options STRING --result-file PATH "
+                "--ffmpeg PATH [--amf-dir DIR]\n"
                 "  temp-dir:       temporary buffer directory; default /dev/shm\n"
                 "  diagnostics-dir: persistent directory for failure status and ffmpeg logs\n"
-                "  quality:        1-51 AMF QVBR quality level, default 23\n"
-                "  gop:            1-10000 keyframe interval in frames\n"
-                "  preset:         0 Speed, 1 Balance, 2 Quality, 3 High Quality; default 1\n"
-                "  caq:            content adaptive quantization; default 1\n"
-                "  motion boost:   high motion quality boost; default 1\n"
                 "  watchdog:       quiet-period abort in seconds; 0 disables\n"
-                "  audio:          f32le rate/channels arrive in the video handshake\n");
+                "  audio:          f32le rate/channels arrive in the video handshake\n"
+                "  encode options: ffmpeg encoder arguments arrive in the video handshake\n");
             std::exit(0);
         } else {
             logLine("error", "unknown argument: " + key);
@@ -327,10 +409,11 @@ bool parseArgs(int argc, char** argv, Options& out) {
         }
     }
 
+    if (out.validateOnly) {
+        return !out.resultFile.empty() && out.resultFile.front() == '/' &&
+               !out.ffmpeg.empty();
+    }
     if (out.codec != 2) return false; // AV1 is the only encoder
-    if (out.quality == 0 || out.quality > 51) return false;
-    if (out.gop == 0 || out.gop > 10000) return false;
-    if (out.preset > static_cast<uint32_t>(EncoderPreset::HighQuality)) return false;
     if (out.output.size() >= sizeof(Ack{}.path)) return false;
     if (out.tempDir.empty() || out.tempDir.front() != '/') return false;
     if (!out.diagnosticsDir.empty() && out.diagnosticsDir.front() != '/') return false;
@@ -958,13 +1041,19 @@ bool startEncoder(const Options& opt, const Handshake& handshake,
 
         const std::string dimensions = std::to_string(handshake.width) + "x" +
                                        std::to_string(handshake.height);
-        const std::string gop = std::to_string(handshake.gop);
         // Point the bundled AMF runtime at this child only (see
         // prependAmfDirToLibraryPath). NV12 system frames are accepted by
         // av1_amf directly; there is no hwupload-style filter.
         prependAmfDirToLibraryPath(opt);
 
-        const std::string quality = std::to_string(handshake.quality);
+        const std::string encodeOptions(
+            handshake.encodeOptions, handshake.encodeOptionsLength);
+        std::vector<std::string> optionTokens;
+        std::string optionError;
+        if (!ffmpeg_options::tokenize(encodeOptions, optionTokens, optionError)) {
+            std::fprintf(stderr, "invalid encode options: %s\n", optionError.c_str());
+            ::_exit(127);
+        }
         std::vector<std::string> args = {
             opt.ffmpeg,
             "-hide_banner",
@@ -974,18 +1063,8 @@ bool startEncoder(const Options& opt, const Handshake& handshake,
             "-video_size", dimensions,
             "-framerate", std::to_string(handshake.fps),
             "-i", "pipe:0",
-            "-c:v", "av1_amf",
-            // QVBR is the only rate control. AMF requires Pre-Analysis for
-            // QVBR (it refuses to init with it off), so -preanalysis is always
-            // on and -preencode is never passed.
-            "-rc", "qvbr",
-            "-qvbr_quality_level", quality,
-            "-preanalysis", "1",
-            "-g", gop,
-            "-quality", amfQualityPreset(handshake.preset),
-            "-aq_mode", handshake.caq ? "caq" : "none",
-            "-high_motion_quality_boost_enable", handshake.motionQualityBoost ? "1" : "0",
         };
+        args.insert(args.end(), optionTokens.begin(), optionTokens.end());
         args.push_back("-an");
         // No +faststart here: this is an intermediate file that muxAudio reads
         // locally. Faststart rewrites the entire file at EOF, which for a long
@@ -1295,6 +1374,12 @@ struct Session {
 int run(const Options& opt) {
     installSignalHandlers();
     const auto runStart = SteadyClock::now();
+    std::set<std::string> optionNames;
+    std::string optionNamesError;
+    if (!loadEncoderOptionNames(opt, optionNames, optionNamesError)) {
+        logLine("error", optionNamesError);
+        return 1;
+    }
     Session session(opt);
     session.plannedOutput = uniquePath(opt.output);
     if (session.plannedOutput != opt.output) {
@@ -1391,17 +1476,32 @@ int run(const Options& opt) {
         handshake.magic != kMagic || handshake.version != kVersion ||
         handshake.token != opt.token || handshake.width == 0 || handshake.height == 0 ||
         handshake.width % 2 != 0 || handshake.height % 2 != 0 || handshake.fps == 0 ||
-        handshake.quality == 0 || handshake.quality > 51 ||
-        handshake.gop == 0 || handshake.gop > 10000 ||
+        handshake.encodeOptionsLength == 0 ||
+        handshake.encodeOptionsLength > kEncodeOptionsCapacity ||
         (handshake.audioSampleRate == 0
              ? handshake.audioChannels != 0
              : handshake.audioSampleRate < 8000 || handshake.audioSampleRate > 192000 ||
                    handshake.audioChannels == 0 || handshake.audioChannels > 8)) {
         if (canceledBeforeAck()) return 1;
         logLine("error", "invalid or unsupported handshake");
-        sendAck(session.client, kAckRejected, {});
+        sendAck(session.client, kAckRejected, "invalid or unsupported handshake");
         writeStatus(session.statusPath, false, 0, -1, "invalid handshake");
         return 1;
+    }
+
+    const std::string encodeOptions(
+        handshake.encodeOptions, handshake.encodeOptionsLength);
+    {
+        std::vector<std::string> tokens;
+        std::string optionError;
+        if (!ffmpeg_options::tokenize(encodeOptions, tokens, optionError) ||
+            !ffmpeg_options::validate(encodeOptions, optionNames, tokens, optionError)) {
+            logLine("error", "invalid encode options: " + optionError);
+            sendAck(session.client, kAckRejected, optionError);
+            writeStatus(session.statusPath, false, 0, -1,
+                        "invalid encode options: " + optionError);
+            return 1;
+        }
     }
 
     session.audioEnabled = handshake.audioSampleRate != 0;
@@ -1409,7 +1509,7 @@ int run(const Options& opt) {
     if (!makeAttempt(session.buffers, opt.tempDir, session.audioEnabled, bufferError)) {
         if (canceledBeforeAck()) return 1;
         logLine("error", "temporary buffer failed: " + bufferError);
-        sendAck(session.client, kAckRejected, {});
+        sendAck(session.client, kAckRejected, "temporary buffer failed: " + bufferError);
         writeStatus(session.statusPath, false, 0, -1, "temporary buffer failed: " + bufferError);
         return 1;
     }
@@ -1417,7 +1517,7 @@ int run(const Options& opt) {
         !openSharedPcm(session.buffers.audio, session.audioState, bufferError)) {
         if (canceledBeforeAck()) return 1;
         logLine("error", "temporary audio buffer failed: " + bufferError);
-        sendAck(session.client, kAckRejected, {});
+        sendAck(session.client, kAckRejected, "temporary audio buffer failed: " + bufferError);
         writeStatus(session.statusPath, false, 0, -1,
                     "temporary audio buffer failed: " + bufferError);
         return 1;
@@ -1506,12 +1606,7 @@ int run(const Options& opt) {
     const std::string pixelFormat = "nv12";
     logLine("info", "streaming " + std::to_string(handshake.width) + "x" +
                         std::to_string(handshake.height) + "@" + std::to_string(handshake.fps) +
-                        " as " + pixelFormat + " av1_amf (QVBR level " + std::to_string(handshake.quality) +
-                        ", gop " + std::to_string(handshake.gop) +
-                        ", preset " + presetName(handshake.preset) +
-                        ", pre-analysis on" +
-                        ", caq " + onOff(handshake.caq != 0) +
-                        ", motion boost " + onOff(handshake.motionQualityBoost != 0) +
+                        " as " + pixelFormat + " av1_amf (" + encodeOptions +
                         ", audio " + audioInfo + ")");
 
     if (!startEncoder(opt, handshake, session.buffers.video, session.buffers.log, session.encoder)) {
@@ -1901,6 +1996,9 @@ int main(int argc, char** argv) {
     if (!parseArgs(argc, argv, opt)) {
         std::fprintf(stderr, "invalid arguments; try --help\n");
         return 2;
+    }
+    if (opt.validateOnly) {
+        return runOptionsValidation(opt);
     }
     openSessionLog(opt.log);
     return run(opt);

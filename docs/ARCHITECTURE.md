@@ -1,4 +1,4 @@
-# Runtime Architecture (v13)
+# Runtime Architecture (v15)
 
 Wire format, message layouts, and session flow: see `PROTOCOL.md`. This document
 covers the runtime process/data-flow design.
@@ -13,7 +13,7 @@ covers the runtime process/data-flow design.
 │  │ Geode + fonphone.chromarecorder       │          │ chromarecorder-helper (native ELF)   │  │
 │  │                                   │  spawn   │                                      │  │
 │  │ button/keybind → start()          ├─────────►│ bind 127.0.0.1:27183 (video)         │  │
-│  │   → v13 handshake                  │   TCP    │ bind 127.0.0.1:27184 (PCM)           │  │
+│  │   → v15 handshake                  │   TCP    │ bind 127.0.0.1:27184 (PCM)           │  │
 │  │   ← Ack with planned path         │◄─────────┤ plan free output path                │  │
 │  │ FMOD DSP → lock-free ring ────────┼─ TCP PCM►│ sample-indexed f32le → temp PCM file │  │
 │  │ FBO capture + PBO readback        ├─────────►│ NV12 frames → ffmpeg stdin           │  │
@@ -21,10 +21,9 @@ covers the runtime process/data-flow design.
 │  │   ← fresh Ack (new planned path)  │◄─────────┤ restart ffmpeg, keep session open    │  │
 │  │ stop → final markers (both sockets)────────►│ drain PCM, wait ffmpeg, mux FLAC      │  │
 │  │ ← FinalStatus / error notice      │◄─────────┤ publish MP4, send status            │  │
-│  └───────────────────────────────────┘          │ -c:v av1_amf -rc qvbr (bundled ffmpeg) │  │
-│                                                 │ -qvbr_quality_level Q -g GOP           │  │
-│                                                 │ -quality P -caq (aq_mode)             │  │
-│                                                 │ -preanalysis 1 -motion-boost           │  │
+│  └───────────────────────────────────┘          │ bundled ffmpeg av1_amf                 │  │
+│                                                 │ user ffmpeg-encode-options string      │  │
+│                                                 │ (default: QVBR 30, gop 120, CAQ)       │  │
 │                                                 │ -c:a flac (lossless)                 │  │
 │                                                 └──────────────────────────────────────┘  │
 │  /dev/dri/renderD128 (amdgpu, RDNA3)  ← both processes can access it                      │
@@ -178,33 +177,32 @@ Frame emission uses simulation time, not wall time: `m_totalTime` accumulates th
 
 ## Direct encoding settings
 
-The settings menu passes these values to the helper in the v14 handshake and on the command line:
+The settings menu exposes one encoder-tuning text field, **FFmpeg Encode
+Options**, sent verbatim in the v15 handshake. The helper tokenizes it without
+a shell and validates flag names against `ffmpeg -h encoder=av1_amf` (plus
+generic `-g` and `-c:v av1_amf`), requiring `-c:v av1_amf`. The default string
+is:
 
-| Setting | ffmpeg/AMF option | Default | Range/values |
-|---|---|---:|---|
-| QVBR Quality Level | `-qvbr_quality_level` | 23 | 1-51; higher is higher quality |
-| Encoder Preset | `-quality` | Balance | Speed (`speed`), Balance (`balanced`), Quality (`quality`), High Quality (`high_quality`) |
-| Pre-Analysis | `-preanalysis 1` (always on; AMF requires it for QVBR) | On | fixed |
-| CAQ | `-aq_mode` (`caq`/`none`) | On | Off, On |
-| High Motion Quality Boost | `-high_motion_quality_boost_enable` | On | Off, On |
-| Keyframe Interval | `-g` | 120 frames (2 s at 60 fps) | 0.5-10 seconds, converted by Output FPS |
-| Record Game Audio | v14 handshake rate/channels + audio socket, `-c:a flac -sample_fmt s32` | On | stereo PCM from FMOD master mix |
+```
+-c:v av1_amf -usage transcoding -quality balanced -rc qvbr -qvbr_quality_level 30 -preanalysis true -g 120 -aq_mode caq -high_motion_quality_boost_enable 1
+```
 
-Preset, CAQ, and High Motion Quality Boost are serialized as semantic
-handshake fields and mapped by the helper to the AMF `-quality`, `-aq_mode`,
-and `-high_motion_quality_boost_enable` options. The former v13 `preEncode`
-byte is now a fixed-zero reserved byte; `-preencode` is not passed because the
-AMF runtime reports it incompatible with QVBR. Rate control is always QVBR
-(`-rc qvbr -qvbr_quality_level`) with `-preanalysis 1`: AMF refuses to
-initialize QVBR with pre-analysis off. The UI restricts the preset to 0-3 and
-the flags to booleans; the helper passes malformed values through without
-range rejection. The helper prepends the AMF runtime directory to
-`LD_LIBRARY_PATH` for the ffmpeg child
-only, so FFmpeg's `dlopen("libamfrt64.so.1")` finds the bundled runtime.
+Users can edit or remove any flag; the helper prepends only the rawvideo input
+arguments and appends `-an -f mp4 -y <temp output>`. A **Test FFmpeg Options**
+button launches the helper in `--validate-options` mode, which runs the same
+option-name check against the bundled ffmpeg and reports `ok` or the first
+error as a notification. This validates names and `-option value` structure
+only, not value ranges.
 
-Async depth, B-frame depth, and tile layout are not configurable and are not passed to ffmpeg; the helper leaves those options unset so ffmpeg chooses its defaults.
+Other settings that remain structured include frame queue depth, force-TPS,
+preview-at-capture-rate, game audio (`-c:a flac -sample_fmt s32` on the final
+mux), temporary buffer location, and timing logs. The helper prepends the AMF
+runtime directory to `LD_LIBRARY_PATH` for the ffmpeg child only, so FFmpeg's
+`dlopen("libamfrt64.so.1")` finds the bundled runtime.
 
-Rate control is fixed at QVBR. Other AMF AV1 options (usage, latency, alignment, the `pa_*` pre-analysis tunables) are intentionally not in the UI because they are low-level or need a different rate-control design. `av1_amf` accepts the NV12 system frames directly, so there is no `hwupload` filter, and AMF on Linux initializes through Vulkan, so the sandbox needs a visible AMD Vulkan ICD in addition to `/dev/dri`.
+`av1_amf` accepts the NV12 system frames directly, so there is no `hwupload`
+filter, and AMF on Linux initializes through Vulkan, so the sandbox needs a
+visible AMD Vulkan ICD in addition to `/dev/dri`.
 
 ## Failure handling
 

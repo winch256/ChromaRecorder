@@ -20,12 +20,7 @@ namespace chroma_recorder {
 /// saved mod setting so the normal keybind/REC paths behave exactly as before.
 struct SessionOverrides {
     std::optional<uint32_t> fps;
-    std::optional<uint32_t> quality;
-    std::optional<uint32_t> preset;
-    std::optional<bool> caq;
-    std::optional<bool> motionQualityBoost;
-    std::optional<double> keyframeSeconds;
-    std::optional<uint32_t> gop;
+    std::optional<std::string> encodeOptions;
     std::optional<uint32_t> queueDepth;
     std::optional<bool> audioEnabled;
     std::optional<bool> debugTiming;
