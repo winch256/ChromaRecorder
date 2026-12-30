@@ -39,6 +39,7 @@
 #include <utility>
 
 #include "audio.hpp"
+#include "ffmpeg_options_setting.hpp"
 #include "recorder.hpp"
 #include "recording_session.hpp"
 #include "sandbox_path.hpp"
@@ -73,6 +74,18 @@ int64_t intSetting(char const* key) {
 
 std::string stringSetting(char const* key) {
     return Mod::get()->getSettingValue<std::string>(key);
+}
+
+/// The ffmpeg options setting is a custom setting type, so the generic
+/// getSettingValue<std::string> path (which expects StringSettingV3) would
+/// return an empty string. Read it through its concrete type instead.
+std::string encodeOptionsSetting() {
+    auto setting = Mod::get()->getSetting("ffmpeg-encode-options");
+    if (auto options = geode::cast::typeinfo_pointer_cast<FfmpegOptionsSettingV3>(setting)) {
+        return options->getValue();
+    }
+    geode::log::error("ffmpeg-encode-options setting is missing or has the wrong type");
+    return std::string(ffmpeg_options::kDefaultEncodeOptions);
 }
 
 /// File and folder settings are stored as `asp::fs::Path` in Geode 6.
@@ -235,7 +248,7 @@ void testFfmpegOptions() {
     info.amfDir = amfResult.unwrap();
     info.token = token;
     info.validateOnly = true;
-    info.encodeOptionsForValidation = stringSetting("ffmpeg-encode-options");
+    info.encodeOptionsForValidation = encodeOptionsSetting();
     info.resultUnix = unixPath;
     info.resultWindows = windowsPath;
 
@@ -382,7 +395,7 @@ RecorderSettings buildRecorderSettings(GJGameLevel* level, SessionOverrides cons
         : fps;
     settings.codec = 2; // AV1; argv-only (not a wire field)
     settings.encodeOptions = overrides.encodeOptions.value_or(
-        stringSetting("ffmpeg-encode-options")
+        encodeOptionsSetting()
     );
 
     auto queueDepth = static_cast<uint32_t>(
@@ -650,6 +663,12 @@ class $modify(RecordLevelInfoLayer, LevelInfoLayer) {
 };
 
 $on_mod(Loaded) {
+    if (auto result = Mod::get()->registerCustomSettingType(
+            "ffmpeg-options", &chroma_recorder::FfmpegOptionsSettingV3::parse
+        ); !result) {
+        geode::log::error("Failed to register ffmpeg-options setting: {}", result.unwrapErr());
+    }
+
     static std::vector<geode::ListenerHandle> s_recorderListeners;
 
     s_recorderListeners.push_back(

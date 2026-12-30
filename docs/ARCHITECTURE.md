@@ -178,7 +178,9 @@ Frame emission uses simulation time, not wall time: `m_totalTime` accumulates th
 ## Direct encoding settings
 
 The settings menu exposes one encoder-tuning text field, **FFmpeg Encode
-Options**, sent verbatim in the v15 handshake. The helper tokenizes it without
+Options**, sent verbatim in the v15 handshake. It is a custom Geode setting
+type whose compact row expands into a wrapped multi-line editor and stays
+compatible with the existing saved string value. The helper tokenizes it without
 a shell and validates flag names against `ffmpeg -h encoder=av1_amf` (plus
 generic `-g` and `-c:v av1_amf`), requiring `-c:v av1_amf`. The default string
 is:

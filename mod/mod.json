@@ -115,7 +115,7 @@
       "name": "AV1 Encoding"
     },
     "ffmpeg-encode-options": {
-      "type": "string",
+      "type": "custom:ffmpeg-options",
       "name": "FFmpeg Encode Options",
       "description": "Flags passed to the bundled ffmpeg av1_amf encoder, as -option value pairs. Defaults to -c:v av1_amf -usage transcoding -quality balanced -rc qvbr -qvbr_quality_level 30 -preanalysis true -g 120 -aq_mode caq -high_motion_quality_boost_enable 1. Edit or remove flags to override the defaults; -c:v av1_amf is required. Use Test FFmpeg Options to check option names before recording.",
       "default": "-c:v av1_amf -usage transcoding -quality balanced -rc qvbr -qvbr_quality_level 30 -preanalysis true -g 120 -aq_mode caq -high_motion_quality_boost_enable 1"

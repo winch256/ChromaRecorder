@@ -211,7 +211,7 @@ With GD running in the bottle, start a recording and check:
 * The level info screen shows a small **REC** button in the top-left corner, below the back button, without covering level stats or play controls.
 * Stopping produces an in-game "Recording saved: <filename>" notice with the path from `FinalStatus` (not just the earlier ack).
 * The IPC final status is successful, the MP4 probes as AV1 plus FLAC, and playback contains both picture and game audio; no success sidecars are created.
-* Editing **FFmpeg Encode Options** or changing **Record Game Audio** in the Geode settings menu changes the next recording's Geode or helper log. **Test FFmpeg Options** reports `ok` for the default and an unknown-option error for `-c:v av1_amf -bogus 1`. Changing **Automatic Stop** or **Extra Seconds After Level End** changes when the Geode log reports the automatic stop.
+* **FFmpeg Encode Options** expands into a multi-line editor with **Edit** / **Collapse**, the editor scrolls/wraps the full option string, and saved values survive reopening the settings menu. Editing the setting or changing **Record Game Audio** in the Geode settings menu changes the next recording's Geode or helper log. **Test FFmpeg Options** reports `ok` for the default and an unknown-option error for `-c:v av1_amf -bogus 1`. Changing **Automatic Stop** or **Extra Seconds After Level End** changes when the Geode log reports the automatic stop.
 * No orphan helper remains after GD exits.
 
 ## 5. In-game capture
