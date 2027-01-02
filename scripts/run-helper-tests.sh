@@ -207,7 +207,7 @@ check_no_artifacts() {
     if [ "$code" -eq "$expected" ] \
         && [ -z "$artifacts" ] \
         && [ -z "$diag_artifacts" ] \
-        && { [ -z "$pattern" ] || grep -q "$pattern" "$HELPER_LOG" 2>/dev/null; }; then
+        && { [ -z "$pattern" ] || grep -q -- "$pattern" "$HELPER_LOG" 2>/dev/null; }; then
         pass "$name"
     else
         fail "$name" "helper exit $code (expected $expected); artifacts: $artifacts; see $HELPER_LOG"
@@ -248,7 +248,7 @@ run_encoder_case() {
     run_success_case "$name" "$expected" "$width" "$height" "$frames" "$quality" "$gop" --no-audio
     local marker
     marker="$(make_encode_options "$quality" "$gop")"
-    if grep -qF "$marker" "$HELPER_LOG" 2>/dev/null; then
+    if grep -qF -- "$marker" "$HELPER_LOG" 2>/dev/null; then
         pass "$name-encoder-settings"
     else
         fail "$name-encoder-settings" "missing '$marker' in $HELPER_LOG"

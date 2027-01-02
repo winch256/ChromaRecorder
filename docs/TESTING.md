@@ -1,6 +1,6 @@
 # Testing Checklist
 
-Run these after each build, and again after changing protocol, capture, or encoder settings. Current coverage includes the protocol v13/encoder-control and session-hardening work (explicit FINAL counts, NV12-only transport, packed compression level), the frame queue, `/dev/shm` and Storage-mode buffering, PBO readback, audio-first FMOD/FLAC capture, portable path conversion, bundled-helper packaging, and per-level/recorder state ownership.
+Run these after each build, and again after changing protocol, capture, or encoder settings. Current coverage includes the protocol v15 encoder-options and session-hardening work (explicit FINAL counts, NV12-only transport, text-based ffmpeg encode options), the frame queue, `/dev/shm` and Storage-mode buffering, PBO readback, audio-first FMOD/FLAC capture, portable path conversion, bundled-helper/AMF ffmpeg packaging, and per-level/recorder state ownership.
 
 For the automated version of the in-game checks using an embedded auto level, see `docs/PLAYTEST.md` and `scripts/playtest/run.sh`.
 
@@ -77,7 +77,7 @@ ffprobe -v error -show_entries \
 
 `codec_name=av1`, `codec_type=video`, `640x360`, `nb_frames=120`, `duration=2.0`; also `codec_name=flac`, `codec_type=audio`, `sample_rate=48000`, `channels=2`, `duration=2.0`. The client generates a 440 Hz sine so audio is easy to identify. The client also verifies the ack path, the final status path over TCP, and that the final file exists on storage.
 
-Additional protocol v13 cases, each with a fresh output path and helper process:
+Additional protocol v15 cases, each with a fresh output path and helper process:
 
 * `--audio-lead`: all PCM is sent before the first video frame. It must still succeed with 96,000 samples and no `gap` in the helper log; this proves audio is not paced by frame index.
 * `--no-audio`: the helper must not open the PCM socket and the MP4 must have no audio stream.
@@ -208,10 +208,10 @@ With GD running in the bottle, start a recording and check:
   `/tmp/chromarecorder-launch-<token>.sh` bootstrap path; that script removes
   itself before `exec`ing the helper, so no launch script is left behind.
 * Geode log shows `Recording started ... av1_amf encode options: ..., audio 48000 Hz/2 ch` (or `audio disabled`) and `Audio tap attached: ... s lock-free ring` when audio is enabled.
-* The level info screen shows a small **REC** button in the top-left corner, below the back button, without covering level stats or play controls.
+* The level info screen shows a small red circular **REC** button attached to the bottom-left edge of the play button, without covering level stats or play controls.
 * Stopping produces an in-game "Recording saved: <filename>" notice with the path from `FinalStatus` (not just the earlier ack).
 * The IPC final status is successful, the MP4 probes as AV1 plus FLAC, and playback contains both picture and game audio; no success sidecars are created.
-* **FFmpeg Encode Options** expands into a multi-line editor with **Edit** / **Collapse**, the editor scrolls/wraps the full option string, and saved values survive reopening the settings menu. Editing the setting or changing **Record Game Audio** in the Geode settings menu changes the next recording's Geode or helper log. **Test FFmpeg Options** reports `ok` for the default and an unknown-option error for `-c:v av1_amf -bogus 1`. Changing **Automatic Stop** or **Extra Seconds After Level End** changes when the Geode log reports the automatic stop.
+* **FFmpeg Encode Options** expands into a multi-line editor with **Edit** / **Collapse**, the editor scrolls/wraps the full option string, and saved values survive reopening the settings menu. Editing the setting or changing **Record Game Audio** in the Geode settings menu changes the next recording's Geode or helper log. **Test FFmpeg Options** reports `ok` for the default and an unknown-option error for `-c:v av1_amf -bogus 1`. Changing **Wait for Music End** or **Extra Seconds After Level End** changes when the Geode log reports the automatic stop.
 * No orphan helper remains after GD exits.
 
 ## 5. In-game capture
@@ -409,7 +409,7 @@ history for the historical A/B numbers (golden-frame
 * Finish the level (or quit) to stop; verify output duration and frame rate. With **Force High TPS** on, the preview should run at normal speed (not a quarter-speed slow motion) and the final video/audio duration should match the attempt. Time warp can still intentionally change wall-clock duration.
 * With **Wait for Music End** enabled, complete a level whose song is still playing on the results screen. Confirm the Geode log shows `Auto-stop waiting for background music to stop at ...` and later `Auto-stop at ...: background music stopped`; the recording must continue past `endscreen-seconds` until the song stops. Pressing the stop keybind or exiting the level while waiting must still finalize or discard normally.
 * Repeat with a level whose song has already finished (or no song). Confirm recording stops at `endscreen-seconds`. The level-complete fanfare is a sound effect, not the music channel, so this mode does not wait for it in that case.
-* Switch **Automatic Stop** to **Fixed delay** and confirm the old behavior: recording stops after `endscreen-seconds` even while music is still playing.
+* Turn **Wait for Music End** off and confirm recording stops after `endscreen-seconds` even while music is still playing.
 * Play music/effects while recording; confirm the final MP4 has audible stereo audio in sync after a reset. There must be no constant offset from helper startup: the first sound in the file belongs to the first captured frame, not to the menu/startup delay. Disable **Record Game Audio** and confirm the next file has no audio stream.
 * Repeat with **Force High TPS** enabled. The on-screen preview must move at normal speed, the Geode final `Frame handoff` line must show `dropped 0` for audio under a normal load, and the final audio must not skip or run ahead of the video. Toggle the setting off and compare duration/sync.
 * Verify aspect ratio at the game's native frame size.

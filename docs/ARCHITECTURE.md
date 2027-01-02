@@ -33,7 +33,7 @@ covers the runtime process/data-flow design.
 ## Why this split
 
 * Geode mods are Windows DLLs; they cannot `fork()`, `exec()`, or call libva directly. Wine's `start /unix` bridges to a native ELF. The mod writes a per-session bootstrap script under the sandbox `/tmp` (`Z:\\tmp` from Wine) so helper/output paths with spaces and shell metacharacters survive the launch; the `start /unix` command line itself stays space-free.
-* The helper is bundled under `resources` in the `.geode` and is the only copy the mod uses. It is resolved as `Mod::getResourcesDir() / "chromarecorder-helper"`, converted to a sandbox path, verified to be a regular file before launch (a missing bundled helper fails the start with reinstall advice), and `chmod 0755` is applied in the launch script before exec; a chmod failure is reported as the launch error with no fallback attempt. Path settings are Linux sandbox paths; `Z:\\` and `C:\\` inputs are converted by `sandbox_path` before they reach the helper. The temporary buffer directory is argv-only (`--temp-dir`: `/dev/shm` by default, or `<output-dir>/.chromarecorder-tmp` in Storage mode), so it does not change the v13 wire protocol.
+* The helper is bundled under `resources` in the `.geode` and is the only copy the mod uses. It is resolved as `Mod::getResourcesDir() / "chromarecorder-helper"`, converted to a sandbox path, verified to be a regular file before launch (a missing bundled helper fails the start with reinstall advice), and `chmod 0755` is applied in the launch script before exec; a chmod failure is reported as the launch error with no fallback attempt. Path settings are Linux sandbox paths; `Z:\\` and `C:\\` inputs are converted by `sandbox_path` before they reach the helper. The temporary buffer directory is argv-only (`--temp-dir`: `/dev/shm` by default, or `<output-dir>/.chromarecorder-tmp` in Storage mode), so it does not change the v15 wire protocol.
 * The encoder stays native so it can use the bundled AMF ffmpeg (inside the `.geode`, with `libamfrt64.so.1`/`libamdenc64.so` beside it) and the sandbox's Vulkan-visible AMD GPU/`/dev/dri` without Wine interop. Bottles' own ffmpeg/VA-API stack is never used.
 * Everything runs **inside** the same Flatpak sandbox, so no host process or extra permission is involved. The Windows mod never opens Unix paths itself; the ack carries the planned path and `FinalStatus` reports the path actually written to storage.
 
@@ -45,7 +45,7 @@ Finalizing -> Idle`, plus `Aborting`. `start()` does only main-thread work
 create the output folder, attach the audio DSP, allocate the frame ring, and
 create the FBO, present pass, and capture resources) and then hands the session to one owned lifecycle worker (an Arc
 task). That worker spawns the helper, connects both loopback sockets, and
-completes the v13 handshake; only then does the state become `Recording` and
+completes the v15 handshake; only then does the state become `Recording` and
 the started callback fire. `onLayerVisit()`, `renderCaptureFrame()`, and the
 auto-stop hooks require `Recording`, so frames and stop timers cannot run
 during `Starting`.
@@ -168,7 +168,7 @@ Frame emission uses simulation time, not wall time: `m_totalTime` accumulates th
 * **Game/main thread:** hooks, FBO render, PBO issue/poll/copy, reserving/publishing ring slots, settings snapshot, and capture teardown. Never touches a socket and never waits for helper startup or the workers (the stop-time PBO flush is bounded to 100 ms).
 * **FMOD audio thread:** calls the pass-through DSP, copies interleaved stereo PCM into the session's lock-free `AudioQueue`, and never allocates or waits on IPC.
 * **Lifecycle worker:** one `async::TaskHolder` task per session. It owns spawn (on
-  Arc's blocking thread pool), both coroutine connect loops, the v13 handshake,
+  Arc's blocking thread pool), both coroutine connect loops, the v15 handshake,
   the video send loop, and finalization; it waits for the session's audio worker
   before returning to `Idle`.
 * **Video worker:** the lifecycle worker itself sends real or duplicate video frames on the video socket, handles discard controls/acks, then waits for the final status.

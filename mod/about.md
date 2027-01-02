@@ -6,7 +6,7 @@ This is a standalone mod. It does not depend on EclipseMenu or `eclipse.ffmpeg-a
 
 ## Usage
 
-Use the small **REC** button at the top-left of a level's info screen to launch the level and start recording. In a level, **Ctrl+Shift+R** resets to the start and begins recording; pressing it again stops and finalizes the video. When you die and respawn, or manually restart the level, footage and audio from the previous attempt are discarded and recording continues with the new attempt. Exiting the level discards the recording instead of saving a partial file.
+Use the small circular **REC** button attached to the play button on a level's info screen to launch the level and start recording. In a level, **Ctrl+Shift+R** resets to the start and begins recording; pressing it again stops and finalizes the video. When you die and respawn, or manually restart the level, footage and audio from the previous attempt are discarded and recording continues with the new attempt. Exiting the level discards the recording instead of saving a partial file.
 
 A buffered frame queue keeps capture from stalling gameplay; when it fills, duplicate frames preserve video timing. Video and audio are buffered in RAM (`/dev/shm`) by default, or in a hidden `.chromarecorder-tmp` folder beside the output in Storage mode, and are published to the output folder only when the MP4 is finalized. Failed or discarded attempts leave no partial output. A notice shows the final saved filename, including any `_2` suffix. Helper or ffmpeg failures are reported as error notifications.
 
@@ -17,11 +17,9 @@ A buffered frame queue keeps capture from stalling gameplay; when it fills, dupl
 * **Wait for Music End** (on by default) and **Extra Seconds After Level End**: wait for the end-screen delay and then for the background music channel to stop; turn **Wait for Music End** off to stop as soon as the delay expires.
 * **Force High TPS While Recording** (on by default): uses fixed 240 Hz simulation substeps while keeping real-time game speed.
 * **Preview at Capture Rate** (off by default): repeats the last rendered frame on non-capture display frames to reduce preview GPU load on high-refresh displays.
-* **QVBR Quality Level**: AMF QVBR quality from 1-51 (default 23); higher means better quality and larger files. Rate control is always QVBR with Pre-Analysis on.
-* **Encoder Preset / CAQ / High Motion Quality Boost**: mapped to AMF encoder options; defaults to Balance with CAQ and motion boost on. Pre-Encode is not available because it is incompatible with AMF QVBR.
-* **Keyframe Interval (seconds)**: converted to ffmpeg `-g` using Output FPS.
+* **FFmpeg Encode Options**: a single multi-line setting for the flags passed to the bundled ffmpeg `av1_amf` encoder, defaulting to `-c:v av1_amf -usage transcoding -quality balanced -rc qvbr -qvbr_quality_level 30 -preanalysis true -g 120 -aq_mode caq -high_motion_quality_boost_enable 1`. Edit or remove flags to override the defaults; `-c:v av1_amf` is required. **Test FFmpeg Options** checks flag names against the bundled ffmpeg without encoding.
 * **Temporary Buffer Location**: **RAM** uses `/dev/shm`; **Storage** uses `<output directory>/.chromarecorder-tmp` so long recordings are limited by disk space rather than `/dev/shm`.
-* **Advanced**: frame queue depth (default 8) and opt-in timing logs. Async depth, B-frame depth, and tile layout are not passed to ffmpeg, so ffmpeg uses its defaults.
+* **Advanced**: frame queue depth (default 8) and opt-in timing logs. Output FPS, the auto-stop delay, the recording keybind, the IPC port, and the output directory are also configurable.
 
 ## Requirements
 

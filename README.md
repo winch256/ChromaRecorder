@@ -12,7 +12,7 @@ I made this mod using AI because I want to use this as a tool for myself rather 
 
 1. Install [Geode](https://geode-sdk.org/) **6.2** for Geometry Dash 2.2091 under Wine/Bottles (the mod targets Geode 6.2; a 6.1 loader will refuse to load it).
 2. Download `fonphone.chromarecorder.geode` from the latest GitHub release and place it in the game's `geode/mods` folder.
-3. Record using the **REC** button on a level's info screen or **Ctrl+Shift+R** inside a level.
+3. Record using the circular **REC** button attached to the play button on a level's info screen or **Ctrl+Shift+R** inside a level.
 
 The `.geode` bundles the native helper; no path setup is needed. See **Requirements** below.
 
@@ -35,7 +35,7 @@ cd ChromaRecorder
 ./scripts/launch-gd.sh
 ```
 
-Use the small **REC** button at the top-left of a level's info screen to start playing and recording in one click. In a level, **Ctrl+Shift+R** resets to the beginning and starts recording; pressing it again stops and finalizes the video.
+Use the small circular **REC** button attached to the play button on a level's info screen to start playing and recording in one click. In a level, **Ctrl+Shift+R** resets to the beginning and starts recording; pressing it again stops and finalizes the video.
 
 On a fresh install, recording works without editing any path settings. The `.geode` bundles the native helper (the only copy the mod uses), and the installer saves the detected wine prefix and output path as first-run fallbacks in `geode/config/fonphone.chromarecorder/install-defaults.json`. Path settings are Linux paths inside the Bottles sandbox; the mod also accepts `Z:\...` or `C:\...` paths and converts them for the helper.
 

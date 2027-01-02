@@ -147,7 +147,8 @@ again while the take is finalizing. The result is recorded as
 `launch: "recordButton"` opens `LevelInfoLayer`, waits for the injected REC
 control, and activates it instead of using a synthetic `start` action. The report
 records whether the button was seen, its geometry, the screen size, and the
-bounds of other visible level-info controls so the verifier can check overlap.
+bounds of other visible level-info controls (excluding the play button the REC
+button attaches to) so the verifier can check overlap.
 
 ## Job file
 
@@ -413,7 +414,7 @@ playtest run, then rebuild normally to return the bottle to a release install.
 | `pbo-queue1-audio` | `auto_flat` | completes, queue depth 1, audio on | audio/video counters, `dropped 0`, bounded duplicates |
 | `stop-after-frames` | `auto_flat` | stop after 150 frames | reason, final status frames |
 | `stop-after-seconds` | `auto_flat` | stop after 1.5 s | reason, final status frames |
-| `encoder-settings` | `auto_flat` | stop after 120 frames, Quality/on/on/boost off | helper log marker `preset Quality, pre-analysis on, caq on, motion boost off` |
+| `encoder-settings` | `auto_flat` | stop after 120 frames, Quality/on/on/boost off | helper log marker `-quality quality -rc qvbr -qvbr_quality_level 20 -preanalysis true -g 120 -aq_mode caq -high_motion_quality_boost_enable 0` |
 | `complete-fixed` | `auto_flat` | `recorderStop`, fixed delay 0.5 s | production auto-stop, actual handoff-frame delay |
 | `complete-music` | `auto_flat` | `recorderStop`, music stop 1 s | waiting line, music stop, reason |
 | `death-discard` | `auto_death` | stop 30 frames after respawn | one discard, dropped-frame proof, final MP4 |

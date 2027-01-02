@@ -620,7 +620,8 @@ class $modify(RecordLevelInfoLayer, LevelInfoLayer) {
             for (unsigned int j = 0; menuItems && j < menuItems->count(); ++j) {
                 auto* control = geode::cast::typeinfo_cast<cocos2d::CCMenuItem*>(
                     menuItems->objectAtIndex(j));
-                if (!control || control == item || !control->isVisible()) continue;
+                if (!control || control == item || control == playButton ||
+                    !control->isVisible()) continue;
 
                 auto const controlSize = control->getContentSize();
                 auto const anchor = control->getAnchorPoint();

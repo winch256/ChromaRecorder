@@ -1,12 +1,18 @@
 # Changelog
 
-## Unreleased
+## v1.1.0
+
+### Fixes
+
+* **Playtest verifier:** the REC-button overlap probe now excludes the play button the REC control intentionally attaches to. The helper test matrix also passes `--` to `grep` for encode-option markers so `-c:v ...` strings are matched correctly.
 
 ### Improvements
 
 * **Text-based ffmpeg encoder options (protocol v15):** the QVBR quality level, encoder preset, CAQ, High Motion Quality Boost, and keyframe-interval controls were replaced by one **FFmpeg Encode Options** string setting (`ffmpeg-encode-options`). The default is `-c:v av1_amf -usage transcoding -quality balanced -rc qvbr -qvbr_quality_level 30 -preanalysis true -g 120 -aq_mode caq -high_motion_quality_boost_enable 1`; users can edit or remove flags to override it. The helper tokenizes the string without a shell and validates option names against the bundled ffmpeg's `av1_amf` help, requiring `-c:v av1_amf`. The setting is a custom Geode setting whose row expands into a multi-line editor, so the full flag list is readable instead of squeezed into a single-line input. A **Test FFmpeg Options** button checks the saved string via the helper and reports the result as a notification. `Handshake` is now 1064 bytes (`kVersion` 14 → 15) with a length-prefixed 1024-byte option string replacing the structured encoder fields.
 * **Geode 6.2:** the mod now targets Geode 6.2.0 (`"geode"` in `mod/mod.json`, with the build image pinned to `ghcr.io/geode-sdk/geode:windows-6.2.0`). A Geode 6.1 loader will refuse to load this build; update the loader first.
 * **QVBR-only encoding with always-on Pre-Analysis (protocol v14):** rate control is now AMF QVBR (`-rc qvbr -qvbr_quality_level`, 1-51, default 23) instead of CQP (`-qp_i`/`-qp_p`/`-qp_b`); `-preanalysis 1` is always passed because AMF refuses to initialize QVBR without it. The incompatible Pre-Encode setting was removed. Helper `--quality` now takes 1-51. The VBAQ setting became **CAQ** (same `-aq_mode caq`/`none` mapping), and **High Motion Quality Boost** (`-high_motion_quality_boost_enable`) toggles were added. `kVersion` bumped 13 → 14 (handshake stays 52 bytes; the former Pre-Encode byte is now reserved/fixed-zero, and a former reserved byte carries `motionQualityBoost`).
+* **REC button restyle:** the level-info **REC** control is now a small red circular button attached to the play button instead of a standalone rectangle below the back button. This requires the `geode.node-ids` dependency (`>=v1.25.1`) declared in the mod manifest.
+* **Mod logo:** added a logo for the Geode mod list and mod page.
 * **Bundled AMF ffmpeg instead of Bottles VA-API:** encoding now uses an `av1_amf` ffmpeg bundled inside the `.geode` together with the AMD AMF runtime libraries (`libamfrt64.so.1`, `libamdenc64.so`), built by `container/build-ffmpeg.sh`. Bottles' own ffmpeg and VA-API (`av1_vaapi`, `-vaapi_device`, `-global_quality`, `-compression_level`, and the `ffmpeg-path`/`vaapi-device` settings) are no longer used. Encoder controls map to AMF options (see the QVBR entry above). AMF on Linux initializes through Vulkan, so the Bottles sandbox still needs a visible AMD GPU/Vulkan ICD. The helper now passes `--quality`/`--amf-dir` (no `--device`/`--global-quality`).
 
 ## v1.0.2
