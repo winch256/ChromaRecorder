@@ -598,8 +598,8 @@ class $modify(RecordLevelInfoLayer, LevelInfoLayer) {
         auto const playBox = playButton->boundingBox();
         auto const itemSize = item->getScaledContentSize();
         item->setPosition({
-            playBox.getMinX() + itemSize.width * 0.1f,
-            playBox.getMinY() + itemSize.height * 0.4f,
+            playBox.getMinX() - itemSize.width * 0.5f,
+            playBox.getMinY() + itemSize.height * 0.5f,
         });
         playMenu->addChild(item, 1);
 
