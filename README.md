@@ -4,6 +4,10 @@ Standalone Geometry Dash recording mod for Linux/Wine/Bottles with a native AV1 
 
 **Linux/Wine/Bottles only:** this mod runs Geometry Dash under Wine in a Linux Bottles prefix. Native Windows is not supported; the bundled helper is a native Linux ELF launched through Wine's `start /unix`.
 
+## AI disclosure
+
+I made this mod using AI because I want to use this as a tool for myself rather than dedicating a part of my life to learning C++ and Geometry Dash modding. If you want to use this mod, you are free to, but I do not guarantee the code is clean or free from bugs.
+
 ## Installation (players)
 
 1. Install [Geode](https://geode-sdk.org/) **6.2** for Geometry Dash 2.2091 under Wine/Bottles (the mod targets Geode 6.2; a 6.1 loader will refuse to load it).
