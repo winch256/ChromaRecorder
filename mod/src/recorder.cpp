@@ -2176,7 +2176,6 @@ bool Recorder::harvestCompletedFrame(Session& session) {
             recordQueueOutcome(session, true);
             queued = true;
         } else {
-            const auto copyBegin = timing ? Clock::now() : Clock::time_point{};
             const bool copied = m_renderTexture->copyPbo(
                 ready, session.queue.data(slot), session.queue.size(),
                 timing ? &session.pboCopy : nullptr);
